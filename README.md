@@ -18,32 +18,89 @@ ChatGPT sees:  Draft an email to [PERSON-1] ([EMAIL-1]) about her settlement of 
 You read:      Dear Maria Keller, … your settlement of CHF 48,000 …        ← filled in on your computer
 ```
 
-## Install in 1 minute
+## Install
 
-1. **Download** the zip for your browser from the [latest release](../../releases/latest) (under **Assets**) and unzip it:
-   - **Chrome, Edge, Brave, Arc** (Chromium 120+): [`limenn-chrome.zip`](../../releases/latest/download/limenn-chrome.zip)
-   - **Firefox** (128+): [`limenn-firefox.zip`](../../releases/latest/download/limenn-firefox.zip)
+Pick the one you use. Each takes a few minutes, and none needs an account.
 
-   Don't use *Source code (zip)*: that is the code, not the extension, and the browser will say "Manifest file is missing". The unzipped folder must contain `manifest.json` directly.
-2. **Chrome & co.:** open **`chrome://extensions`**, switch on **Developer mode** (top right) and click **Load unpacked**. Choose the unzipped folder.
-   **Firefox:** open **`about:debugging#/runtime/this-firefox`**, click **Load Temporary Add-on…** and choose the `manifest.json` inside the unzipped folder. Firefox removes temporary add-ons when it quits; see below for a permanent install.
-3. A welcome page opens and walks you through the rest. Pin limenn so it's always one click away.
+| You use | Do this | Time |
+|---|---|---|
+| Chrome, Edge, Brave or Arc | [A. Browser extension](#a-chrome-edge-brave-arc) | 2 min |
+| Firefox | [B. Firefox add-on](#b-firefox) | 2 min |
+| A Mac (Apple silicon) | [C. Mac app](#c-mac-app-build-it-yourself) | 10 min |
 
-Works in Chrome, Edge, Brave and Arc (Chromium 120+) and Firefox (128+). A Chrome Web Store listing is on its way.
+### A. Chrome, Edge, Brave, Arc
 
-**Firefox differences.** limenn opens in Firefox's sidebar (toolbar button or View → Sidebar) instead of a side panel. The *document vault* (linking a folder for prepared documents) needs a folder picker that Firefox doesn't have, so it is hidden there; you can still attach files by hand. Everything else works the same. Firefox only keeps add-ons that Mozilla has signed (Firefox Developer Edition, Nightly and ESR can turn that check off via `xpinstall.signatures.required`). For a permanent install, use the signed `.xpi` from the latest release when there is one: it leaves out the optional second detector so that it fits Mozilla's 200 MB signing limit (`npm run release:firefox-lite` builds the same package).
+1. Download **[limenn-chrome.zip](../../releases/latest/download/limenn-chrome.zip)**.
+2. Double-click the zip to unpack it. You get a folder called `limenn-chrome`.
+3. In the address bar, open `chrome://extensions` (in Edge: `edge://extensions`).
+4. Turn on **Developer mode** (switch at the top right).
+5. Click **Load unpacked** and choose the `limenn-chrome` folder.
+6. A welcome page opens. Click the puzzle-piece icon in the toolbar and pin **limenn**.
+
+Done. Keep the `limenn-chrome` folder: if you delete or move it, the browser removes limenn.
+
+### B. Firefox
+
+1. Download **[limenn-firefox.zip](../../releases/latest/download/limenn-firefox.zip)** and double-click it to unpack it.
+2. In the address bar, open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and choose the file `manifest.json` inside the unpacked folder.
+4. A welcome page opens. limenn lives in the sidebar (toolbar button, or **View → Sidebar**).
+
+Firefox removes add-ons loaded this way when it quits, so repeat step 2–3 after a restart. (Firefox Developer Edition, Nightly and ESR can keep it: set `xpinstall.signatures.required` to `false` in `about:config`.)
+
+### C. Mac app (build it yourself)
+
+There is no download yet, so you build it on your Mac once. You need macOS 14 or later on Apple silicon.
+
+1. **Install the tools** (once). Open **Terminal** and run:
+   ```bash
+   xcode-select --install
+   ```
+   Then install **Node.js 22 (LTS)** from [nodejs.org](https://nodejs.org).
+2. **Download and build limenn:**
+   ```bash
+   git clone https://github.com/jatlantic/Limenn.git
+   cd Limenn
+   npm install
+   npm run build:mac
+   ```
+   The first build downloads the detection models (about 500 MB, checked against fixed hashes), so it takes a few minutes.
+3. **Open it:**
+   ```bash
+   open dist-mac/limenn.app
+   ```
+   To keep it, drag `dist-mac/limenn.app` into your **Applications** folder.
+4. **When macOS asks** whether limenn may use its key in your Keychain, enter your password and choose **Always Allow**. (If limenn shows "Opening limenn's encrypted storage…" for long, the prompt may be hidden behind other windows.)
+5. In the sidebar, open **Claude**, **ChatGPT** or **Grok** and sign in once. Use e-mail, Apple or Microsoft; "Sign in with Google" often refuses app windows. Then write in the **Workspace**.
+
+To update later: `cd Limenn && git pull && npm install && npm run build:mac`.
+
+### Something went wrong?
+
+| Problem | Fix |
+|---|---|
+| "Manifest file is missing" | You downloaded *Source code (zip)*. Use `limenn-chrome.zip` / `limenn-firefox.zip` instead, and choose the folder that directly contains `manifest.json`. |
+| limenn disappeared from the browser | The unpacked folder was moved or deleted. Unpack it again and repeat **Load unpacked**. |
+| Mac app asks for Keychain access after every build | Expected with a self-built app: its signature changes each build. Choose **Always Allow**, or see *Stable signature* under [Mac app](#mac-app). |
+| `npm: command not found` | Node.js isn't installed. Install it from [nodejs.org](https://nodejs.org) and open a new Terminal window. |
 
 <details>
-<summary><b>Build from source instead</b></summary>
+<summary><b>For developers: build the browser extensions from source</b></summary>
+
+Needs Node.js 20.19+ or 22.12+.
 
 ```bash
 git clone https://github.com/jatlantic/Limenn.git && cd Limenn
 npm install
-npm run build          # Chrome: downloads the pinned, hash-checked models once, then builds into dist/
-npm run build:firefox  # Firefox: the same sources, built into dist-firefox/
+npm run build              # Chrome → dist/
+npm run build:firefox      # Firefox → dist-firefox/
+npm run build:firefox-lite # Firefox without the second detector (fits Mozilla's 200 MB signing limit) → dist-firefox-lite/
+npm test                   # test suite
 ```
-Then load the `dist/` (or `dist-firefox/`) folder as above. Run `npm test` for the test suite. All models, including the optional second detector (`gliner-web-q8.onnx`, about 350 MB, hosted as an asset of the [models-v1 release](../../releases/tag/models-v1)), are downloaded and hash-checked automatically on the first build. To use another copy of the second detector, set `LIMENN_WEB_MODEL_URL` to a URL or a local path (`LIMENN_WEB_MODEL_URL=/path/to/gliner-web-q8.onnx npm run build`).
+Load the output folder as in A or B. The first build downloads every model, including the optional second detector (`gliner-web-q8.onnx`, about 350 MB, from the [models-v1 release](../../releases/tag/models-v1)), and checks its hash. To use your own copy, set `LIMENN_WEB_MODEL_URL` to a URL or path: `LIMENN_WEB_MODEL_URL=/path/to/gliner-web-q8.onnx npm run build`.
 </details>
+
+**Firefox differences.** limenn opens in Firefox's sidebar instead of a side panel. The *document vault* (linking a folder of prepared documents) needs a folder picker Firefox doesn't have, so it's hidden there; you can still attach files by hand.
 
 ## Use it
 
@@ -57,12 +114,36 @@ Then load the `dist/` (or `dist-firefox/`) folder as above. Run `npm test` for t
 
 Switch protection off and on at any time with the **protect** switch in the bar, the side panel or the workspace.
 
+## Mac app
+
+limenn also runs as a native Mac app (macOS 14 or later, Apple silicon). It has the same detection and the same workspace, with three differences:
+
+- **You only ever type in limenn's own window.** Each assistant runs inside the app with its own sign-in. Its page receives only the cleaned message, and answers are restored in the workspace. Unlike the browser bar, the chat site can't read your keystrokes or the restored values.
+- **Encrypted at rest.** Settings, your protected list and the document-vault state are stored with AES-256-GCM. The key is kept in your macOS Keychain.
+- **Scans are read with Apple's own text recognition** (Vision), on your Mac.
+
+To install it, follow [C. Mac app](#c-mac-app-build-it-yourself) above. The review panel (toolbar button, ⌥⌘R) is the extension's side panel.
+
+**Stable signature (optional).** A self-built app gets a new signature with every build, so macOS asks for Keychain access again after each rebuild. To stop that, create a code-signing certificate once (Keychain Access → Certificate Assistant → Create a Certificate, type *Code Signing*) and build with `LIMENN_SIGN_IDENTITY="<its name>" npm run build:mac`.
+
+`npm run test:mac` runs the native security tests. How the app is put together: [mac/README.md](mac/README.md).
+
 ## What stays on your computer
 
 - **Everything that is personal.** Your text, your files and the list of which placeholder stands for what. Detection, document reading and text recognition for scans all run locally, and every model ships inside the extension.
 - **No servers, accounts, analytics or telemetry.** limenn makes no network requests of its own. The AI receives only the cleaned text, through your own account.
 - **The details:** [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md). The short version: detection is very good but not perfect, so check *what ChatGPT saw* before sending anything highly sensitive.
 
+## Feedback
+
+In the app: **Settings → Feedback** (or *feedback* at the bottom of the workspace). It opens a pre-filled e-mail or GitHub issue, and you send it yourself, since limenn never sends anything on its own. Or write directly to [julius@limenn.io](mailto:julius@limenn.io) or [open an issue](../../issues/new). Please describe personal data instead of pasting it.
+
 ## License
 
-Free for personal use, research, education, non-profits and public institutions, under the [PolyForm Noncommercial License 1.0.0](LICENSE). **Commercial use requires a license.** Contact us via [limenn.io](https://limenn.io). Bundled models, fonts and libraries keep their own open licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+**limenn is free for noncommercial use only**, under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+| Free | Needs a commercial license |
+|---|---|
+| Personal use, study and hobby projects, research, education, non-profits, public institutions | Any use at or for a business: companies, law and medical practices, freelance and client work, also on a trial basis |
+
+Using limenn commercially without a license is not permitted. For a commercial license, e-mail [julius@limenn.io](mailto:julius@limenn.io?subject=limenn%20commercial%20license). Bundled models, fonts and libraries keep their own open licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

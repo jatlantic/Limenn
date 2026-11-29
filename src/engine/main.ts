@@ -4,14 +4,18 @@
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { customEntities } from '../pii/custom';
-import { redact } from '../pii/pipeline';
+import { isSpreadsheet, keepTypesFor, redact } from '../pii/pipeline';
 import { residualRisks } from '../pii/guard';
 import type { Entity } from '../pii/types';
 import { Vault } from '../pii/vault';
 import { applyEvent, emptySteps, type EngineResult, type EngineRun, type ItemView, type JobFile, type JobState } from '../shared/jobs';
 import { getClassifier, getGliner } from './model';
 import { browserVaultFs, cachedVaultFs, folderAccess, loadFolderHandle } from '../docvault/browser-fs';
-import { ocrImageFile, ocrPdfPage } from '../ocr/browser';
+import * as browserOcr from '../ocr/browser';
+import * as macOcr from '../ocr/mac';
+import { macVaultFs } from '../docvault/mac-fs';
+import { macFolder } from '../host/mac';
+import { IS_MAC_APP } from '../shared/platform';
 import { applyDoc, loadDoc, loadGazetteer, loadIndex, saveDoc, scanVault, writePreparedCopy } from '../docvault/cache';
 import { extractText } from '../docvault/extract';
 import type { DocReview, VaultFs } from '../docvault/types';
@@ -58,9 +62,14 @@ async function run(req: EngineRun): Promise<EngineResult> {
     ? await getClassifier(req.settings.nerModel, modelStatus).catch(() => undefined)
     : undefined;
 
-  // In the workspace a second of extra latency is fine, and it catches lowercase names ("i am maria keller").
+  // In the workspace a second of extra latency is fine for a prompt, and it catches lowercase names ("i am maria
+  // keller"). Documents only get the fast detector: the second one runs on the CPU and took tens of seconds per PDF,
+  // while document text is typed properly (capitals), which the fast detector and the rules handle.
   const thorough = req.settings.nextGen === 'all' || (req.job.source === 'workspace' && req.settings.nextGen !== 'off');
-  const spanNer = thorough && needsModel ? await getGliner(modelStatus).catch(() => undefined) : undefined;
+  const spanNerFor = async (item: { kind: string; original: string }) =>
+    thorough && needsModel && (req.settings.nextGen === 'all' || item.kind === 'prompt' || item.original.length <= THOROUGH_MAX_CHARS)
+      ? await getGliner(modelStatus).catch(() => undefined)
+      : undefined;
 
   // Personal gazetteer from the linked vault folder (if any): catches known clients in prompts.
   const known = await vaultFs().then(loadGazetteer, () => []);
@@ -84,7 +93,6 @@ async function run(req: EngineRun): Promise<EngineResult> {
         item.original = doc.text;
         item.meta = doc.meta;
         item.clean = r.clean;
-    item.risks = residualRisks(r.clean, vault);
         item.risks = residualRisks(r.clean, vault);
         item.entities = r.entities;
         item.stats = r.stats;
@@ -136,10 +144,12 @@ async function run(req: EngineRun): Promise<EngineResult> {
       settings: req.settings,
       vault,
       ner,
-      spanNer,
+      spanNer: await spanNerFor(item),
       allow,
       manual: customEntities(item.original, req.rules ?? []),
       known,
+      keepTypes: item.kind === 'file' ? keepTypesFor(item.name, item.original) : undefined,
+      tabular: item.kind === 'file' && isSpreadsheet(item.name),
       onEvent: (e) => {
         applyEvent(item.steps, e);
         broadcast(job);
@@ -165,6 +175,12 @@ async function run(req: EngineRun): Promise<EngineResult> {
  * IndexedDB are used, so prepared documents can still be sent; only scanning needs `requireFolder`.
  */
 async function vaultFs(requireFolder = false): Promise<VaultFs> {
+  if (IS_MAC_APP) {
+    // The Mac app keeps folder access across restarts (security-scoped bookmark), so there is no cached-only mode.
+    const s = await macFolder.status();
+    if (!s.folder || !s.access) throw Object.assign(new Error('No vault folder linked.'), { code: s.folder ? 'needs-permission' : undefined });
+    return macVaultFs(s.access);
+  }
   const h = await loadFolderHandle();
   if (!h) throw new Error('No vault folder linked.');
   const access = await folderAccess(h);
@@ -173,16 +189,19 @@ async function vaultFs(requireFolder = false): Promise<VaultFs> {
   return cachedVaultFs();
 }
 
-let mammoth: Promise<any> | null = null;
+/** Texts up to this size (prompts, short notes) also get the slower second detector in the workspace. */
+const THOROUGH_MAX_CHARS = 4000;
+
+const ocr = IS_MAC_APP ? macOcr : browserOcr;
+
 const extract = (name: string, bytes: Uint8Array, onProgress?: (frac: number, label: string) => void) =>
   extractText(
     name,
     bytes,
     {
       pdfjs,
-      mammoth: name.toLowerCase().endsWith('.docx') ? { extractRawText: async (i) => (await (mammoth ??= import('mammoth/mammoth.browser').then((m) => m.default ?? m))).extractRawText(i) } : undefined,
-      ocrPage: ocrPdfPage,
-      ocrImage: ocrImageFile,
+      ocrPage: ocr.ocrPdfPage,
+      ocrImage: ocr.ocrImageFile,
     },
     onProgress,
   );

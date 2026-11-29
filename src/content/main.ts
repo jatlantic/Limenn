@@ -3,12 +3,14 @@
 //  2. Put the cleaned prompt + redacted files into the site's composer and send.
 //  3. Restore placeholders like [PERSON-1] in the rendered conversation with the real values (display only).
 // All site-specific DOM knowledge lives in the adapters (./adapters) so it is easy to fix when a site changes.
+import { joinSplitValues } from './split';
 import { type ContentRequest, type ContentResponse, VAULT_KEY } from '../shared/messages';
 import { composeMessage } from '../shared/compose';
 import type { JobState } from '../shared/jobs';
 import { PLACEHOLDER_RE, placeholderId, type VaultData } from '../pii/vault';
 import { pickAdapter } from './adapters';
 import { mountOverlay } from './overlay';
+import { IS_MAC_APP } from '../shared/platform';
 
 const found = pickAdapter(location.href);
 if (!found) throw new Error(`Limenn: no adapter for ${location.host}`);
@@ -410,6 +412,37 @@ function restoreNode(node: Text) {
   addRestoredHighlights(node, ranges);
 }
 
+/** Elements that hold one run of text: a placeholder never spans two of them. */
+const TEXT_BLOCK = 'p, li, td, th, h1, h2, h3, h4, h5, h6, pre, blockquote, dt, dd, figcaption, summary';
+
+/**
+ * claude.ai writes a streaming answer in pieces, so "[DATE-" and "1]" can end up in two neighbouring text nodes
+ * (tables especially). Each placeholder that crosses node borders is moved whole into the node where it starts —
+ * nodeValue only, no elements added or removed, so React keeps working — and restoreNode then sees it in one piece.
+ */
+function joinSplitPlaceholders(block: Element) {
+  const nodes: Text[] = [];
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+  const values = joinSplitValues(nodes.map((n) => n.nodeValue ?? ''));
+  if (!values) return;
+  nodes.forEach((n, i) => {
+    if (n.nodeValue !== values[i]) n.nodeValue = values[i];
+  });
+}
+
+/** Join split placeholders in the text blocks touched by a change, then restore their text nodes. */
+function restoreBlocks(blocks: Set<Element>) {
+  for (const b of blocks) {
+    // Never the chat's own input box: its editor keeps its own model of the text.
+    if (!b.isConnected || b.closest('[contenteditable="true"], textarea')) continue;
+    joinSplitPlaceholders(b);
+    restoreTree(b);
+  }
+}
+
+const blockOf = (n: Node) => (n.nodeType === Node.TEXT_NODE ? n.parentElement : (n as Element))?.closest?.(TEXT_BLOCK) ?? null;
+
 function restoreTree(root: Node) {
   if (root.nodeType === Node.TEXT_NODE) return restoreNode(root as Text);
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -419,10 +452,25 @@ function restoreTree(root: Node) {
 
 const observer = new MutationObserver((mutations) => {
   if (!vault) return;
+  // Text that may hold part of a placeholder: its block is checked as a whole (once per batch).
+  const blocks = new Set<Element>();
+  const note = (n: Node) => {
+    const t = n.nodeType === Node.TEXT_NODE ? n.nodeValue ?? '' : (n as Element).textContent ?? '';
+    if (!/[[\]]/.test(t)) return;
+    const b = blockOf(n);
+    if (b) blocks.add(b);
+  };
   for (const m of mutations) {
-    if (m.type === 'characterData') restoreNode(m.target as Text);
-    else m.addedNodes.forEach(restoreTree);
+    if (m.type === 'characterData') {
+      restoreNode(m.target as Text);
+      note(m.target);
+    } else
+      m.addedNodes.forEach((n) => {
+        restoreTree(n);
+        note(n);
+      });
   }
+  if (blocks.size) restoreBlocks(blocks);
 });
 
 let vaultReady: Promise<void> = Promise.resolve();
@@ -436,27 +484,36 @@ async function loadVault() {
   // Firefox keeps storage.session away from content scripts: the background page hands over the session vault.
   if (!stored) stored = (await chrome.runtime.sendMessage({ type: 'limenn:vault:get' }).catch(() => undefined))?.vault ?? null;
   vault = stored;
-  if (vault) restoreTree(document.body);
+  if (vault) {
+    restoreBlocks(new Set(document.querySelectorAll(TEXT_BLOCK)));
+    restoreTree(document.body);
+  }
 }
 
-chrome.storage.onChanged.addListener((changes) => {
-  if (changes[VAULT_KEY]) loadVault();
-});
-vaultReady = loadVault().catch(() => {});
-observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+// In the Mac app the chat view never gets the placeholder vault: answers are restored in limenn's own workspace,
+// so the site can't read the real values from its page. Only delivering and following the answer run there.
+if (!IS_MAC_APP) {
+  chrome.storage.onChanged.addListener((changes) => {
+    if (changes[VAULT_KEY]) loadVault();
+  });
+  vaultReady = loadVault().catch(() => {});
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
 
 // ---------- Limenn bar + messaging ----------
 
-const overlay = mountOverlay(
-  site,
-  deliver,
-  async (jobId: string) => {
-    const before = qAll(SELECTORS.assistantMessage).length;
-    await pressSend();
-    watchAnswer(jobId, { before, t0: Date.now() });
-  },
-  setRaw,
-);
+const overlay = IS_MAC_APP
+  ? null
+  : mountOverlay(
+      site,
+      deliver,
+      async (jobId: string) => {
+        const before = qAll(SELECTORS.assistantMessage).length;
+        await pressSend();
+        watchAnswer(jobId, { before, t0: Date.now() });
+      },
+      setRaw,
+    );
 
 resumePendingAnswer();
 

@@ -4,14 +4,20 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { dirname, resolve } from 'node:path';
 import lock from '../models/models.lock.json' with { type: 'json' };
 import { CACHE, fetchModels } from './fetch-models.mjs';
-import { DIST, TARGET, firefoxManifest, shipped } from './target.mjs';
+import { DIST, ES_TARGET, TARGET, firefoxManifest, shipped } from './target.mjs';
 
 await build({
-  entryPoints: { content: 'src/content/main.ts', 'key-guard': 'src/content/key-guard.ts', background: 'src/background.ts' },
+  entryPoints: {
+    content: 'src/content/main.ts',
+    'key-guard': 'src/content/key-guard.ts',
+    background: 'src/background.ts',
+    // The Mac app injects these before the page scripts (see src/host/mac-shim.ts and mac-site-shim.ts).
+    ...(TARGET === 'mac' ? { 'mac-shim': 'src/host/mac-shim.ts', 'mac-site-shim': 'src/host/mac-site-shim.ts' } : {}),
+  },
   outdir: DIST,
   bundle: true,
   format: 'iife',
-  target: TARGET === 'firefox' ? 'firefox128' : 'chrome120',
+  target: ES_TARGET,
   minify: true,
   legalComments: 'none',
   loader: { '.css': 'text' },
@@ -32,10 +38,13 @@ console.log(`bundled ${shipped(lock.files).length} model files into ${DIST}/mode
 
 // On-device OCR (tesseract.js): the worker script and the full SIMD WebAssembly core (the trimmed "-lstm" cores
 // lack the float kernels the tessdata_best models need), loaded from the extension package.
-mkdirSync(`${DIST}/ocr`, { recursive: true });
-copyFileSync('node_modules/tesseract.js/dist/worker.min.js', `${DIST}/ocr/worker.min.js`);
-for (const f of readdirSync('node_modules/tesseract.js-core')) if (/^tesseract-core-simd\.(wasm|wasm\.js)$/.test(f)) copyFileSync(`node_modules/tesseract.js-core/${f}`, `${DIST}/ocr/${f}`);
-console.log(`bundled the OCR engine into ${DIST}/ocr`);
+// The Mac app uses Apple's Vision framework instead.
+if (TARGET !== 'mac') {
+  mkdirSync(`${DIST}/ocr`, { recursive: true });
+  copyFileSync('node_modules/tesseract.js/dist/worker.min.js', `${DIST}/ocr/worker.min.js`);
+  for (const f of readdirSync('node_modules/tesseract.js-core')) if (/^tesseract-core-simd\.(wasm|wasm\.js)$/.test(f)) copyFileSync(`node_modules/tesseract.js-core/${f}`, `${DIST}/ocr/${f}`);
+  console.log(`bundled the OCR engine into ${DIST}/ocr`);
+}
 
 if (TARGET === 'firefox') {
   const manifest = JSON.parse(readFileSync('public/manifest.json', 'utf8'));

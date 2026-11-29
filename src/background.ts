@@ -5,7 +5,7 @@ import { loadProtected, loadSettings, saveVault } from './shared/storage';
 import { Vault, type VaultData } from './pii/vault';
 import { VAULT_KEY } from './shared/messages';
 import { ADAPTERS, NEW_CHAT_URL, pickAdapter, type SiteAdapter } from './content/adapters';
-import { IS_FIREFOX } from './shared/platform';
+import { IS_FIREFOX, IS_MAC_APP } from './shared/platform';
 
 // Chrome has a side panel; Firefox has a sidebar (sidebar_action in its manifest) that the toolbar button toggles.
 const firefoxSidebar = () => (globalThis as unknown as { browser?: { sidebarAction?: { open(): Promise<void>; toggle(): Promise<void> } } }).browser?.sidebarAction;
@@ -257,6 +257,12 @@ async function storedInput(jobId: string): Promise<JobInput> {
   return last.input;
 }
 
+/** The cleaned job a held-back message was reviewed from (same id, nothing sent yet). */
+async function cleanedJob(jobId: string): Promise<JobState | undefined> {
+  const last = (await chrome.storage.session.get(LAST_JOB_KEY))[LAST_JOB_KEY] as JobState | undefined;
+  return last?.id === jobId && last.status === 'cleaned' && last.items.length ? last : undefined;
+}
+
 /** Tell the workspace what the send is doing right now (shown under the message). */
 const wsStep = (jobId: string, step: string) => chrome.runtime.sendMessage({ type: 'limenn:ws-step', jobId, step }).catch(() => {});
 
@@ -275,7 +281,11 @@ async function workspaceSend(msg: { input?: JobInput; reuseInput?: boolean; skip
     items: [],
     unprotected: !!msg.unprotected,
   };
-  const cleaned = await runJob(job, input, msg.displayPrompt);
+  // "Send anyway" on a held-back message: send the text that was already cleaned (and shown for review) instead of
+  // cleaning everything again, which took as long as the first time and looked like the button did nothing.
+  const reviewed = msg.skipGuard && msg.reuseInput ? await cleanedJob(msg.jobId) : undefined;
+  if (reviewed) wsStep(msg.jobId, 'sending the cleaned text as it is…');
+  const cleaned = reviewed ? { ...reviewed, tabId, site: job.site } : await runJob(job, input, msg.displayPrompt);
   if (cleaned.status === 'error') return cleaned;
   // Leak guard: never send automatically when something risky is still in the cleaned text.
   if (!msg.skipGuard && !cleaned.unprotected && cleaned.items.some((i) => i.risks?.some((r) => r.severity === 'high'))) return { ...cleaned, status: 'cleaned' };
@@ -283,7 +293,8 @@ async function workspaceSend(msg: { input?: JobInput; reuseInput?: boolean; skip
   // A hidden tab never finishes an upload (and ChatGPT turns long text into an upload too): for a message with documents
   // or long text, show the chat tab once while it is handed over, then come back. Announced in the workspace.
   const label = ADAPTERS.find((a) => a.id === msg.site)?.label ?? 'The chat';
-  const big = cleaned.items.some((i) => i.kind === 'file') || cleaned.items.reduce((n, i) => n + (i.clean?.length ?? 0), 0) > 4000;
+  // The Mac app keeps its chat views running while they are out of sight, so no tab ever has to come forward.
+  const big = !IS_MAC_APP && cleaned.items.some((i) => i.kind === 'file') || cleaned.items.reduce((n, i) => n + (i.clean?.length ?? 0), 0) > 4000;
   if (big) {
     wsStep(msg.jobId, `${label} needs its tab in front for a moment to upload the document. limenn switches back by itself…`);
     await chrome.tabs.update(tabId, { active: true }).catch(() => {});
@@ -470,7 +481,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       // Some sites hold back rendering in a tab nobody looks at: if the answer has not shown up, bring the chat tab
       // forward for a moment, then go back to where the user was.
       // Only while the user is looking at the workspace (otherwise a jump would take them away from another site), once.
-      if (msg.hidden && sender.tab?.id != null && !woken.has(msg.jobId)) {
+      if (!IS_MAC_APP && msg.hidden && sender.tab?.id != null && !woken.has(msg.jobId)) {
         const { id: tabId, windowId } = sender.tab;
         Promise.all([chrome.tabs.query({ active: true, windowId }), workspaceTabIds()]).then(([[active], ws]) => {
           if (active?.id == null || !ws.includes(active.id) || woken.has(msg.jobId)) return;
@@ -482,7 +493,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     case 'limenn:wake':
       // The chat tab is waiting for something a hidden tab does not do (an upload finishing): show it briefly, once a minute at most.
-      if (sender.tab?.id != null && Date.now() - (lastWake.get(sender.tab.id) ?? 0) > 60_000) {
+      if (!IS_MAC_APP && sender.tab?.id != null && Date.now() - (lastWake.get(sender.tab.id) ?? 0) > 60_000) {
         lastWake.set(sender.tab.id, Date.now());
         wakeTab(sender.tab.id, sender.tab.windowId);
       }

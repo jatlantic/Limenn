@@ -1,6 +1,6 @@
 # Privacy Policy: limenn
 
-_Last updated: 25 October 2026_
+_Last updated: 4 November 2026_
 
 limenn ("the extension") removes personal data from what you type or attach on chatgpt.com, chat.openai.com, claude.ai and grok.com before it is sent, and puts the real values back into the answers you see. This policy explains what the extension does with your data.
 
@@ -21,6 +21,8 @@ limenn ("the extension") removes personal data from what you type or attach on c
 
 The extension makes **no network requests of its own**. Its content security policy (`connect-src 'self'`) blocks all outbound connections from its own pages, and the detection models ship inside the extension package.
 
+**Feedback** (Settings → Feedback) is never sent by limenn. It opens a pre-filled e-mail in your own mail app, or a pre-filled issue on GitHub in your browser, and you decide whether to send it. It contains only what you wrote, plus the app version and platform if you leave that box ticked. GitHub issues are public.
+
 ## What the chat site receives
 
 The extension writes the **cleaned** text, which contains placeholders instead of personal data, into the chat site's message box. When you choose to send it, the chat site (OpenAI, Anthropic or xAI) receives the cleaned text under its own privacy policy. Limenn cannot control what those services do with the text you send them.
@@ -36,6 +38,16 @@ The real values are filled back in only on your computer. In the workspace this 
 - **storage**: stores settings and the placeholder mapping locally.
 - **offscreen**: runs the local detection models, document reading and text recognition in a hidden extension page.
 - **alarms**: periodically re-checks the optional document vault folder for new documents.
+
+## The Mac app
+
+The Mac app processes the same data in the same way, on your Mac. The differences:
+
+- Settings, your protected list and the document-vault state are stored encrypted in the app's own container (`~/Library/Containers/io.limenn.mac`). The key is in your Keychain.
+- History and the conversation's placeholder mapping are kept in memory and deleted when you quit, unless you turn on keeping the mapping.
+- Your sign-ins to ChatGPT, Claude and Grok are cookies kept by macOS's WebKit for each site separately, inside the same container.
+- Scanned documents are read by Apple's Vision framework on your Mac.
+- To delete everything, quit limenn and delete `~/Library/Containers/io.limenn.mac`, plus the Keychain item "limenn storage key".
 
 ## Data sharing and sale
 
@@ -58,4 +70,4 @@ Changes to this policy are published in this file in the project repository, and
 
 ## Contact
 
-Use the issue tracker of the project's GitHub repository, or for security matters see [SECURITY.md](SECURITY.md).
+E-mail [julius@limenn.io](mailto:julius@limenn.io), or use the issue tracker of the project's GitHub repository. For security matters see [SECURITY.md](SECURITY.md).

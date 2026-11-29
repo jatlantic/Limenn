@@ -37,9 +37,16 @@ export function residualRisks(clean: string, vault?: Vault): Risk[] {
   };
 
   // Known real values of this conversation that still appear (any casing) — the strongest signal.
-  for (const { value } of vault?.knownValues() ?? []) {
+  for (const [id, { value, type }] of vault?.knownEntries() ?? []) {
     if (value.length < 4) continue;
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(value)}(?![\\p{L}\\p{N}])`, 'giu');
+    // A one-word place or organisation in lowercase is an ordinary word ("the scheme", "the trustees"), not the name
+    // the detector found in a heading ("SCHEME RULES"): those only count with a capital. People's names stay
+    // case-insensitive, because people type them in lowercase.
+    // The same for a first name or surname on its own ("Oakwood Trustees" → "trustees").
+    // One-word person names too: a lowercase "person" is a word, and real names typed in lowercase are already
+    // replaced when known values are propagated (pipeline.ts), so they never reach this check.
+    const caseSensitive = !/\s/.test(value.trim()) && (type !== 'PERSON' || /-(?:FIRST|SURNAME|SHORT)$/.test(id) || value !== value.toLowerCase());
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(value)}(?![\\p{L}\\p{N}])`, caseSensitive ? 'gu' : 'giu');
     for (const m of text.matchAll(re)) add(m.index!, m.index! + m[0].length, 'known-value');
   }
   for (const { reason, re } of CHECKS) {
@@ -77,3 +84,15 @@ export function riskContext(clean: string, risk: Pick<Risk, 'start' | 'end'>, ra
     after: flat(clean.slice(risk.end, to)) + (to < clean.length ? '…' : ''),
   };
 }
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+export const GUARD_CATALOG: import('./types').RuleInfo[] = CHECKS.map(({ reason, re }) => ({
+  id: `guard-${reason}`,
+  group: 'exclude' as const,
+  type: 'leak check',
+  file: 'guard.ts',
+  definition: `Leak guard on the cleaned text: ${reason === 'email' ? 'an e-mail address left over' : reason === 'long-number' ? '5+ digits in a row left over (not a year)' : 'a lowercase self-introduction left over'}; shown before sending, the text is not changed`,
+  examples: reason === 'email' ? ['anna@example.ch'] : reason === 'long-number' ? ['123 456 789'] : ['my name is anna meier'],
+  re,
+}));

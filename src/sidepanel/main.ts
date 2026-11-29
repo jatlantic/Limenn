@@ -9,7 +9,7 @@ import { PLACEHOLDER_RE } from '../pii/vault';
 import { type ContentResponse, ENABLED_KEY, SETTINGS_KEY } from '../shared/messages';
 import { CHAT_URL_PATTERNS, NEW_CHAT_URL, pickAdapter } from '../content/adapters';
 import { clearVault, loadProtected, loadSettings, loadVault, saveProtected } from '../shared/storage';
-import { HAS_FOLDER_PICKER } from '../shared/platform';
+import { HAS_FOLDER_PICKER, IS_MAC_APP } from '../shared/platform';
 import type { Settings } from '../pii/types';
 import { attachProtect } from '../shared/protect-popover';
 import { initDocVault } from './docvault';
@@ -310,7 +310,8 @@ $('copy-answer').addEventListener('click', async () => {
   if (!tab?.id) return toast('Open a ChatGPT, Claude or Grok conversation first.', true);
   const res: ContentResponse | undefined = await chrome.tabs.sendMessage(tab.id, { type: 'limenn:lastAnswer' }).catch(() => undefined);
   if (!res?.ok) return toast(res && !res.ok ? res.error : 'Reload the chat tab once after installing Limenn.', true);
-  await navigator.clipboard.writeText(res.text ?? '');
+  // In the Mac app the chat view never sees the real values, so they are put back here.
+  await navigator.clipboard.writeText(IS_MAC_APP ? (await loadVault()).restore(res.text ?? '') : (res.text ?? ''));
   toast('Answer copied with real values restored.');
 });
 

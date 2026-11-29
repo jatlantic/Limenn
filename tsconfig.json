@@ -20,6 +20,10 @@
   },
   "include": [
     "src",
-    "tests"
+    "tests",
+    "pii-data"
+  ],
+  "exclude": [
+    "pii-data/.build"
   ]
 }

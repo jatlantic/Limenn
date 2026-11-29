@@ -2,7 +2,7 @@
 // detection) and cached in `<folder>/.limenn/`. Sending one later only assigns placeholders (applyEntities),
 // which takes milliseconds. Shared by the extension (File System Access API) and the desktop app (node:fs).
 import { customEntities, type ProtectedRule, wordsRules } from '../pii/custom';
-import { applyEntities, detect, statsOf, type RedactOptions } from '../pii/pipeline';
+import { applyEntities, detect, keepTypesFor, statsOf, type RedactOptions } from '../pii/pipeline';
 import type { Entity, Settings } from '../pii/types';
 import { Vault } from '../pii/vault';
 import { buildGazetteer, type KnownValue } from '../pii/gazetteer';
@@ -237,6 +237,8 @@ export function applyDoc(doc: PreparedDoc, vault: Vault, session: { allow?: Iter
   if (doc.status !== 'ready') throw new Error(doc.error ?? `${doc.name} is not prepared`);
   const allow = [...(session.allow ?? []), ...(doc.allowList ?? []), ...doc.review.allow];
   const manual = customEntities(doc.text, [...wordsRules(doc.review.manual), ...(session.rules ?? [])]);
-  const r = applyEntities(doc.text, doc.entities, vault, { allow, manual });
+  const keepTypes = keepTypesFor(doc.name, doc.text);
+  const entities = keepTypes ? doc.entities.filter((e) => !keepTypes.includes(e.type)) : doc.entities;
+  const r = applyEntities(doc.text, entities, vault, { allow, manual, keepTypes });
   return { ...r, stats: statsOf(r.entities, r.propagated, doc.candidates, 0) };
 }

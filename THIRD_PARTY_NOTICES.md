@@ -19,7 +19,6 @@ limenn's own code is licensed under the PolyForm Noncommercial License 1.0.0 (se
 | ONNX Runtime Web | © Microsoft Corporation | [MIT](licenses/MIT.txt) |
 | pdf.js (`pdfjs-dist`) | © Mozilla Foundation | [Apache License 2.0](licenses/Apache-2.0.txt) |
 | tesseract.js, tesseract.js-core | © Jerome Wu, Kevin Kwok, Guillermo Webster and contributors; Tesseract © Google | [Apache License 2.0](licenses/Apache-2.0.txt) |
-| mammoth | © Michael Williamson | [BSD 2-Clause](licenses/BSD-2-Clause.txt) |
 | JSZip | © Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso (used under its MIT option) | [MIT](licenses/MIT.txt) |
 
 ## Fonts

@@ -2,6 +2,7 @@
 // sent through the user's ChatGPT, Claude or Grok account in a background tab (content script delivers it), and
 // the answer comes back here with the real values filled in. Switching assistants carries the conversation
 // so far along, as cleaned text only.
+import { IS_MAC_APP } from '../shared/platform';
 import type { SiteAdapter } from '../content/adapters';
 import { DOCVAULT_KEY, type DocVaultState, emptyDocVault, HISTORY_KEY, type HistoryEntry, type JobFile, type JobState } from '../shared/jobs';
 import { logoSvg } from '../shared/logo';
@@ -10,9 +11,11 @@ import { addProtected, loadSettings, loadVault } from '../shared/storage';
 import type { Settings } from '../pii/types';
 import { PLACEHOLDER_RE, placeholderId } from '../pii/vault';
 import { SUPPORTED_EXT } from '../docvault/types';
+import { hasKnownPlaceholders, isOfficeFile, OFFICE_EXT, restoreOfficeFile } from '../office/restore';
 import { customEntities, guessType, makeRule } from '../pii/custom';
 import { RISK_LABEL, riskContext } from '../pii/guard';
 import { attachProtect } from '../shared/protect-popover';
+import { openSettingsAt } from '../shared/contact';
 
 type Site = SiteAdapter['id'];
 interface Turn {
@@ -124,7 +127,8 @@ function reviewHtml(t: Turn): string {
 async function render() {
   document.querySelectorAll<HTMLButtonElement>('.sites button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.site === thread.site)));
   $<HTMLTextAreaElement>('prompt').placeholder = `Ask ${LABEL[thread.site]} privately…`;
-  $('open-site').textContent = `open ${LABEL[thread.site]} with limenn ↗`;
+  // In the Mac app the button shows the site's page in the app (to sign in or look at the conversation).
+  $('open-site').textContent = IS_MAC_APP ? `show ${LABEL[thread.site]} page` : `open ${LABEL[thread.site]} with limenn ↗`;
   $<HTMLTextAreaElement>('prompt').placeholder = document.body.classList.contains('off') ? `Protection is off: this goes to ${LABEL[thread.site]} unchanged` : `Ask ${LABEL[thread.site]} privately…`;
   $('empty').hidden = thread.turns.length > 0;
   const html = await Promise.all(
@@ -451,10 +455,58 @@ $<HTMLInputElement>('files').addEventListener('change', (e) => {
   renderChips();
 });
 document.addEventListener('dragover', (e) => e.preventDefault());
-document.addEventListener('drop', (e) => {
+document.addEventListener('drop', async (e) => {
   e.preventDefault();
-  files.push(...(e.dataTransfer?.files ?? []));
+  const dropped = [...(e.dataTransfer?.files ?? [])];
+  // A Word/Excel/PowerPoint file with this conversation's placeholders is the AI's work coming back: restore it.
+  const vault = await loadVault();
+  const lookup = (id: string) => vault.lookup(id);
+  const toRestore: File[] = [];
+  for (const f of dropped) {
+    if (isOfficeFile(f.name) && (await hasKnownPlaceholders(f.name, new Uint8Array(await f.arrayBuffer()), lookup).catch(() => false))) toRestore.push(f);
+    else files.push(f);
+  }
   renderChips();
+  if (toRestore.length) await restoreFiles(toRestore);
+});
+
+// ---------- files the AI made: put the real values back ----------
+
+function downloadFile(name: string, bytes: Uint8Array, type: string) {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: type || 'application/octet-stream' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function restoreFiles(list: File[]) {
+  const vault = await loadVault();
+  const done: string[] = [];
+  for (const f of list) {
+    try {
+      const r = await restoreOfficeFile(f.name, new Uint8Array(await f.arrayBuffer()), (id) => vault.lookup(id));
+      if (!r.restored) {
+        toast(`${f.name}: no placeholders from this conversation in it${r.unknown.length ? ` (${r.unknown.slice(0, 3).join(', ')} belong to another conversation)` : ''}.`, true);
+        continue;
+      }
+      downloadFile(r.name, r.bytes, f.type);
+      done.push(`${r.name}: ${r.restored} value${r.restored === 1 ? '' : 's'} filled in${r.unknown.length ? `, ${r.unknown.length} unknown placeholder${r.unknown.length === 1 ? '' : 's'} left` : ''}`);
+    } catch (err) {
+      toast(`${f.name}: ${(err as Error).message}`, true);
+    }
+  }
+  if (done.length) toast(`Saved with your real data: ${done.join(' · ')}`);
+}
+
+$<HTMLInputElement>('restore-files').accept = OFFICE_EXT.join(',');
+$('restore').addEventListener('click', () => $('restore-files').click());
+$<HTMLInputElement>('restore-files').addEventListener('change', async (e) => {
+  const input = e.target as HTMLInputElement;
+  const list = [...(input.files ?? [])];
+  input.value = '';
+  await restoreFiles(list);
 });
 $('chips').addEventListener('click', (e) => {
   const t = e.target as HTMLElement;
@@ -571,3 +623,11 @@ const showVaultButton = (on: boolean) => {
 };
 loadSettings().then((s) => showVaultButton(s.docVault));
 chrome.storage.local.onChanged.addListener((c) => c[SETTINGS_KEY] && showVaultButton(!!(c[SETTINGS_KEY].newValue as Settings | undefined)?.docVault));
+
+// Footer: license and feedback open the matching section in settings.
+for (const [id, section] of [['ws-license', 'license'], ['ws-feedback', 'feedback']] as const) {
+  document.getElementById(id)?.addEventListener('click', (e) => {
+    e.preventDefault();
+    openSettingsAt(section);
+  });
+}

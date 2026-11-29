@@ -1,10 +1,15 @@
 import { detectFinancial, type FinancialPolicy } from './finance';
+import { detectDemographic } from './demographic';
 import { detectHealth } from './health';
-import { detectAddresses, detectDates, detectIds, detectPeopleAndOrgs } from './structured';
-import type { Entity, EntityType } from './types';
+import { detectAddresses, detectBuildings, detectByColumn, detectDates, detectIds, detectPeopleAndOrgs } from './structured';
+import type { Entity, EntityType, RuleInfo } from './types';
 
 interface Rule {
   type: EntityType;
+  id: string;
+  definition: string;
+  examples: string[];
+  conditions?: string;
   re: RegExp;
   /** Optional checksum / sanity validation on the matched text. */
   validate?: (m: string) => boolean;
@@ -13,6 +18,54 @@ interface Rule {
 }
 
 const digits = (s: string) => s.replace(/\D/g, '');
+
+/** Spaces within one line: everything \s matches except tab and line breaks. */
+const HSPACE = ' \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff';
+/**
+ * The same pattern with \s limited to spaces within a line. A tab separates table cells and a line break separates
+ * rows (spreadsheets, Word tables), so a phone number or ID must not run into the next cell or row.
+ */
+export function sameLine(re: RegExp): RegExp {
+  let out = '';
+  let inClass = false;
+  const src = re.source;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\\') {
+      const n = src[i + 1];
+      out += n === 's' ? (inClass ? HSPACE : `[${HSPACE}]`) : c + n;
+      i++;
+    } else {
+      if (c === '[') inClass = true;
+      else if (c === ']') inClass = false;
+      out += c;
+    }
+  }
+  return new RegExp(out, re.flags);
+}
+
+/** Types whose value is a number: a cell border inside keeps the cell with the most digits. */
+const NUMBERISH = new Set<EntityType>(['PHONE', 'ID_NUMBER', 'NATIONAL_ID', 'IBAN', 'CREDIT_CARD', 'POSTAL_CODE', 'CASE_REF', 'IP', 'FINANCIAL', 'DATE']);
+
+/**
+ * A detection that still spans a tab (cell border) keeps one cell: for numbers the one with the most digits, for
+ * names, companies and addresses the last one, where their anchor is ("Heutige Adresse⇥Talstrasse 105").
+ */
+function withinCell(e: Entity): Entity | null {
+  if (!e.text.includes('\t')) return e;
+  const parts: [number, string][] = [];
+  let pos = 0;
+  for (const part of e.text.split('\t')) {
+    if (/[\p{L}\p{N}]/u.test(part)) parts.push([pos, part]);
+    pos += part.length + 1;
+  }
+  if (!parts.length) return null;
+  const digits = (t: string) => t.replace(/\D/g, '').length;
+  const [at, best] = NUMBERISH.has(e.type) ? parts.reduce((x, y) => (digits(y[1]) > digits(x[1]) ? y : x)) : parts[parts.length - 1];
+  const text = best.trim();
+  const start = e.start + at + best.indexOf(text);
+  return { ...e, start, end: start + text.length, text };
+}
 
 export function luhn(num: string): boolean {
   const d = digits(num);
@@ -71,33 +124,35 @@ const ADDRESS_RES = [
   `(?:Rue|Avenue|Chemin|Route|Via)\\s(?:de la |du |des |de |d'|della )?[A-ZÄÖÜ][${L}-]+\\s\\d{1,4}[a-z]?`,
 ];
 
-const RULES: Rule[] = [
+const RULES: Rule[] = ([
   // Unicode letters on both sides of the @: "hadivià@aol.com", "info@societe-expédition.fr"
-  { type: 'EMAIL', re: /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}(?![\p{L}\p{N}])/gu },
+  { type: 'EMAIL', id: 'email', definition: 'E-mail address; letters with accents allowed on both sides of the @', examples: ['hadivià@aol.com', 'anna.meier@example.ch'], re: /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}(?![\p{L}\p{N}])/gu },
   // Standards and schema hosts (XML namespaces, schema locations) are not personal: w3.org, schemas.*, purl.org …
-  { type: 'URL', re: /\bhttps?:\/\/[^\s<>"')\]]+/g, validate: (m) => !/^https?:\/\/(?:www\.)?(?:w3\.org|schemas\.[^/]+|purl\.org|fpml\.org|xmlns\.[^/]+|json-schema\.org|ietf\.org|iso\.org|schema\.org|ogp\.me|example\.(?:com|org|net))(?:\/|$)/i.test(m) },
+  { type: 'URL', id: 'url-http', definition: 'Web link with http(s)', examples: ['https://anna-meier.ch/cv'], conditions: 'Standard and schema hosts (w3.org, schemas.*, purl.org, example.com …) are not personal', re: /\bhttps?:\/\/[^\s<>"')\]]+/g, validate: (m) => !/^https?:\/\/(?:www\.)?(?:w3\.org|schemas\.[^/]+|purl\.org|fpml\.org|xmlns\.[^/]+|json-schema\.org|ietf\.org|iso\.org|schema\.org|ogp\.me|example\.(?:com|org|net))(?:\/|$)/i.test(m) },
   // Personal profiles without a scheme: linkedin.com/in/…, github.com/…, www.anna-meier.ch
-  { type: 'URL', re: /\b(?:www\.)?(?:linkedin\.com\/in|github\.com|gitlab\.com|xing\.com\/profile|behance\.net|instagram\.com|x\.com|twitter\.com|facebook\.com)\/[A-Za-z0-9_.%-]+\/?/g },
-  { type: 'URL', re: /\bwww\.[a-z0-9]+(?:-[a-z0-9]+)+\.[a-z]{2,6}(?:\/[^\s<>"')\]]*)?/g },
-  { type: 'IBAN', re: /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b/g, validate: ibanValid },
+  { type: 'URL', id: 'url-profile', definition: 'Personal profile link without a scheme (LinkedIn, GitHub, Xing, Instagram, X, Facebook …)', examples: ['linkedin.com/in/anna-meier', 'github.com/annameier'], re: /\b(?:www\.)?(?:linkedin\.com\/in|github\.com|gitlab\.com|xing\.com\/profile|behance\.net|instagram\.com|x\.com|twitter\.com|facebook\.com)\/[A-Za-z0-9_.%-]+\/?/g },
+  { type: 'URL', id: 'url-www', definition: 'www. host with a hyphenated, personal-looking name', examples: ['www.anna-meier.ch'], re: /\bwww\.[a-z0-9]+(?:-[a-z0-9]+)+\.[a-z]{2,6}(?:\/[^\s<>"')\]]*)?/g },
+  { type: 'IBAN', id: 'iban', definition: 'IBAN with a valid check (mod 97)', examples: ['CH93 0076 2011 6238 5295 7'], conditions: 'Mod-97 check digits must be valid', re: /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b/g, validate: ibanValid },
   // A labelled IBAN is personal even when its check digits are wrong (typos, sample data): "IBAN: DE12 3456 7890 …"
-  { type: 'IBAN', re: /\bIBAN\)?\s?[:#]?\s*([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){1,7}(?: ?[A-Z0-9]{1,4})?)\b/g, group: 1 },
-  { type: 'NATIONAL_ID', re: /\b756[.\s]?\d{4}[.\s]?\d{4}[.\s]?\d{2}\b/g, validate: ahvValid },
+  { type: 'IBAN', id: 'iban-labelled', definition: 'IBAN after the word IBAN, also with wrong check digits (typos, sample data)', examples: ['IBAN: DE12 3456 7890 1234 5678 90'], re: /\bIBAN\)?\s?[:#]?\s*([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){1,7}(?: ?[A-Z0-9]{1,4})?)\b/g, group: 1 },
+  { type: 'NATIONAL_ID', id: 'ahv', definition: 'Swiss AHV/AVS number 756.XXXX.XXXX.XX', examples: ['756.1234.5678.97'], conditions: 'EAN-13 check digit must be valid', re: /\b756[.\s]?\d{4}[.\s]?\d{4}[.\s]?\d{2}\b/g, validate: ahvValid },
   // Written with separators, 756.XXXX.XXXX.XX is unmistakably an AHV number, even with a wrong check digit.
-  { type: 'NATIONAL_ID', re: /\b756([.-])\d{4}\1\d{4}\1\d{2}\b/g },
-  { type: 'NATIONAL_ID', re: /\b\d{3}-\d{2}-\d{4}\b/g }, // US SSN
-  { type: 'CREDIT_CARD', re: /\b(?:\d[ -]?){12,18}\d\b/g, validate: luhn },
+  { type: 'NATIONAL_ID', id: 'ahv-separated', definition: 'AHV number written with separators: unmistakable even with a wrong check digit', examples: ['756.1111.2222.33'], re: /\b756([.-])\d{4}\1\d{4}\1\d{2}\b/g },
+  { type: 'NATIONAL_ID', id: 'us-ssn', definition: 'US Social Security number', examples: ['123-45-6789'], re: /\b\d{3}-\d{2}-\d{4}\b/g }, // US SSN
+  // South African company / close corporation registration number: 2016/495765/07
+  { type: 'ID_NUMBER', id: 'za-company-reg', definition: 'South African company / close corporation registration number YYYY/NNNNNN/NN', examples: ['2016/495765/07', '1994/065980/07'], re: /\b(?:18|19|20)\d{2}\/\d{6}\/\d{2}\b/g },
+  { type: 'CREDIT_CARD', id: 'card-luhn', definition: 'Card number, 13–19 digits with a valid Luhn check', examples: ['4532 0151 1283 0366'], conditions: 'Luhn check must be valid', re: /\b(?:\d[ -]?){12,18}\d\b/g, validate: luhn },
   // Card-shaped groups count without the Luhn check: 4532 1187 6548 3951 · 3756 123456 78901 · 3494-4142-6960-097
-  { type: 'CREDIT_CARD', re: /(?<![\d.,-])[2-6]\d{3}([ -])\d{4}\1\d{4}\1\d{3,4}(?![\d-]|[.,]\d)/g },
-  { type: 'CREDIT_CARD', re: /(?<![\d.,-])3\d{3}([ -])\d{6}\1\d{5}(?![\d-]|[.,]\d)/g },
+  { type: 'CREDIT_CARD', id: 'card-groups', definition: 'Card-shaped digit groups 4-4-4-3/4, counted without the Luhn check', examples: ['4532 1187 6548 3951', '3494-4142-6960-097'], re: /(?<![\d.,-])[2-6]\d{3}([ -])\d{4}\1\d{4}\1\d{3,4}(?![\d-]|[.,]\d)/g },
+  { type: 'CREDIT_CARD', id: 'card-amex', definition: 'American Express-shaped groups 4-6-5', examples: ['3756 123456 78901'], re: /(?<![\d.,-])3\d{3}([ -])\d{6}\1\d{5}(?![\d-]|[.,]\d)/g },
   // …and so does any 12–19-digit number right after a card label: "Numero Carta: 1234 5678 9012 3456"
   {
-    type: 'CREDIT_CARD',
+    type: 'CREDIT_CARD', id: 'card-labelled', definition: '12–19 digits right after a card label', examples: ['Numero Carta: 1234 5678 9012 3456', 'card number 1234 5678 9012'],
     re: /(?:card|Karte|Kreditkarte|carte|carta|tarjeta|Visa|Mastercard|Amex|CC)(?:[ \t]?(?:number|nummer|nr\.?|no\.?|numéro|numero|n°))?[^\n\d]{0,12}?((?:\d[ -]?){11,18}\d)(?![\d-])/gi,
     group: 1,
   },
   {
-    type: 'PHONE',
+    type: 'PHONE', id: 'phone', definition: 'Phone number, international or national', examples: ['+41 79 123 45 67', '+27 73 133 2396', '084-712-4898', '(555) 123-4567'], conditions: '9–15 digits',
     // +41 79 123 45 67, 0041 44 ..., 079 123 45 67, +49 (0)30 1234567, (555) 123-4567
     re: /(?<![\w.])(?:(?:\+|00)\d{1,3}[\s./-]?(?:\(0\)[\s./-]?)?|0)(?:\(?\d{1,4}\)?[\s./-]?){2,5}\d{2,4}(?!\w|\.\d)|\(\d{3}\)\s?\d{3}-\d{4}\b|\b\d{3}[-.]\d{3}[-.]\d{4}\b/g,
     validate: (m) => {
@@ -105,32 +160,36 @@ const RULES: Rule[] = [
       return n >= 9 && n <= 15;
     },
   },
-  { type: 'IP', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g },
-  { type: 'IP', re: /\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b/g },
+  { type: 'IP', id: 'ipv4', definition: 'IPv4 address', examples: ['192.168.1.20'], re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g },
+  { type: 'IP', id: 'ipv6', definition: 'IPv6 address, full form', examples: ['2001:0db8:85a3:0000:0000:8a2e:0370:7334'], re: /\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b/g },
   // compressed IPv6: 2001:db8::1, fe80::1ff:fe23:4567:890a
-  { type: 'IP', re: /(?<![\w:])(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5})?(?![\w:])/g, validate: (m) => /[0-9a-fA-F]{3}/.test(m) && m.includes('::') },
-  { type: 'DATE', re: /\b(?:0?[1-9]|[12]\d|3[01])[./-](?:0?[1-9]|1[0-2])[./-](?:19|20)\d{2}\b/g },
-  { type: 'DATE', re: /\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g },
-  { type: 'DATE', re: new RegExp(`\\b(?:0?[1-9]|[12]\\d|3[01])\\.?\\s(?:${MONTHS})\\.?\\s(?:19|20)\\d{2}\\b`, 'g') },
-  { type: 'DATE', re: new RegExp(`\\b(?:${MONTHS})\\.?\\s(?:0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?,?\\s(?:19|20)\\d{2}\\b`, 'g') },
-  { type: 'ADDRESS', re: new RegExp(`(?<![${L}0-9])(?:${ADDRESS_RES.join('|')})(?![${L}0-9])`, 'g') },
+  { type: 'IP', id: 'ipv6-short', definition: 'IPv6 address, compressed form', examples: ['2001:db8::1', 'fe80::1ff:fe23:4567:890a'], conditions: 'Must contain :: and a group of 3+ hex digits', re: /(?<![\w:])(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5})?(?![\w:])/g, validate: (m) => /[0-9a-fA-F]{3}/.test(m) && m.includes('::') },
+  { type: 'DATE', id: 'date-numeric', definition: 'Date day.month.year (also / and -)', examples: ['05.01.2026', '3/4/2025'], re: /\b(?:0?[1-9]|[12]\d|3[01])[./-](?:0?[1-9]|1[0-2])[./-](?:19|20)\d{2}\b/g },
+  { type: 'DATE', id: 'date-iso', definition: 'ISO date year-month-day', examples: ['2026-03-01'], re: /\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g },
+  { type: 'DATE', id: 'date-day-month', definition: 'Date day month-name year (DE/EN)', examples: ['3 March 2026', '20. Januar 2025'], re: new RegExp(`\\b(?:0?[1-9]|[12]\\d|3[01])\\.?\\s(?:${MONTHS})\\.?\\s(?:19|20)\\d{2}\\b`, 'g') },
+  { type: 'DATE', id: 'date-month-day', definition: 'Date month-name day, year (EN)', examples: ['March 3, 2026', 'September 24th, 2026'], re: new RegExp(`\\b(?:${MONTHS})\\.?\\s(?:0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?,?\\s(?:19|20)\\d{2}\\b`, 'g') },
+  { type: 'ADDRESS', id: 'street', definition: 'Street and house number: German compound streets, Street/Road/Avenue/Lane/Drive + number, number-first English/ZA streets, French/Italian streets', examples: ['Bahnhofstrasse 12', 'Lake Road 12', '16 Kudu Street', '221B Baker Street', 'Rue du Lac 4', 'Via Cantonale 10'], re: new RegExp(`(?<![${L}0-9])(?:${ADDRESS_RES.join('|')})(?![${L}0-9])`, 'g') },
   {
-    type: 'POSTAL_CODE',
+    type: 'POSTAL_CODE', id: 'postcode-place', definition: 'CH/AT 4-digit or DE 5-digit postcode followed by a capitalised place', examples: ['8001 Zürich', 'CH-9000 St. Gallen', '10115 Berlin'], conditions: 'Space only between code and place (a tab is a cell border)',
     // CH/AT 4-digit or DE 5-digit followed by a capitalised place name: "8001 Zürich", "CH-9000 St. Gallen"
-    re: /\b(?:(?:CH|D|DE|A|AT)-)?\d{4,5}[ \t](?:St\.[ \t])?[A-ZÄÖÜ][a-zäöüéè]+(?:[ \t][A-ZÄÖÜ][a-zäöüéè]+)?(?![\p{L}])/gu,
+    // A space only: a tab separates spreadsheet cells ("00186<TAB>Payment" is a reference next to a description).
+    re: /\b(?:(?:CH|D|DE|A|AT)-)?\d{4,5} (?:St\. )?[A-ZÄÖÜ][a-zäöüéè]+(?: [A-ZÄÖÜ][a-zäöüéè]+)?(?![\p{L}])/gu,
   },
+  // Bank/payment references made of slash-separated parts: "3201/KAL/001869", "0012/AB/77341" (one identifier, not a
+  // phone number and a postcode).
+  { type: 'ID_NUMBER', id: 'payment-ref', definition: 'Bank/payment reference made of slash-separated parts', examples: ['3201/KAL/001869'], re: /(?<![\p{L}\p{N}/])\d{2,6}\/[A-Z]{2,6}\/\d{3,10}(?![\p{N}/])/gu },
   // Long digit runs are identifiers (account, customer, tax numbers) when they are not amounts, phones or dates.
-  { type: 'ID_NUMBER', re: /(?<![\p{L}\p{N}.,'’/+-])\d{9,19}(?![\p{L}\p{N}]|[.,'’]\d)/gu },
+  { type: 'ID_NUMBER', id: 'long-digits', definition: 'Long digit run (9–19 digits): account, customer or tax numbers', examples: ['705077123456'], conditions: 'Not inside an amount, phone or date', re: /(?<![\p{L}\p{N}.,'’/+-])\d{9,19}(?![\p{L}\p{N}]|[.,'’]\d)/gu },
   // UUIDs and device/user identifiers: e4a8e5b2-5c3d-497f-9d2c-1b66c4b923a1 · a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2
-  { type: 'ID_NUMBER', re: /\b[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}\b/gi },
+  { type: 'ID_NUMBER', id: 'uuid', definition: 'UUID / device or user identifier', examples: ['e4a8e5b2-5c3d-497f-9d2c-1b66c4b923a1'], re: /\b[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}\b/gi },
   {
-    type: 'ID_NUMBER',
+    type: 'ID_NUMBER', id: 'hex-token', definition: 'Lowercase token of 16+ letters and digits (keys, user IDs)', examples: ['a2b4c6d8e0f2a4b6c8d0e2f4'], conditions: 'At least 4 digits and 4 letters',
     re: /(?<![\p{L}\p{N}])[0-9a-z]{16,}(?![\p{L}\p{N}])/gu,
     validate: (m) => (m.match(/\d/g) ?? []).length >= 4 && (m.match(/[a-z]/g) ?? []).length >= 4,
   },
   // Upper-case codes mixing letters and digits: D9QCBRN6LB · BW95664TX · H2347624 · C64-5447-393 · ENG-NY-20230849
   {
-    type: 'ID_NUMBER',
+    type: 'ID_NUMBER', id: 'upper-code', definition: 'Upper-case code mixing letters and digits', examples: ['D9QCBRN6LB', 'BW95664TX', 'C64-5447-393'], conditions: 'Not a standard, unit, BIC, ISIN or SWIFT code (see code-words, not-personal-code)',
     re: /(?<![\p{L}\p{N}\-/.])[A-Z0-9]{1,20}(?:-[A-Z0-9]{2,10}){0,4}(?![\p{L}\p{N}]|-\w)/gu,
     validate: (m) => {
       const d = (m.match(/\d/g) ?? []).length;
@@ -140,17 +199,17 @@ const RULES: Rule[] = [
     },
   },
   // Licence plates after a label: "license plate K4R-278", "Kennzeichen ZH 123456", "plaque VD 4521"
-  { type: 'ID_NUMBER', re: /\b(?:license|licence)[ \t]plate(?:[ \t]number)?[ \t:*]*([A-Z0-9]{1,4}(?:[ -][A-Z0-9]{1,4}){1,4})\b/gi, group: 1 },
+  { type: 'ID_NUMBER', id: 'plate-labelled', definition: 'Licence plate after a licence-plate label', examples: ['license plate K4R-278'], re: /\b(?:license|licence)[ \t]plate(?:[ \t]number)?[ \t:*]*([A-Z0-9]{1,4}(?:[ -][A-Z0-9]{1,4}){1,4})\b/gi, group: 1 },
   // ECHR-style application numbers: "application no. 32340/96", "(47676/99)"
-  { type: 'ID_NUMBER', re: /(?<![\p{N}/.])\d{4,6}\/(?:\d{2}|(?:19|20)\d{2})(?![\p{N}/])/gu },
+  { type: 'ID_NUMBER', id: 'echr-number', definition: 'ECHR-style application number', examples: ['application no. 32340/96'], re: /(?<![\p{N}/.])\d{4,6}\/(?:\d{2}|(?:19|20)\d{2})(?![\p{N}/])/gu },
   {
-    type: 'ID_NUMBER',
+    type: 'ID_NUMBER', id: 'labelled-id', definition: 'Identifier after a label such as Patient-Nr., Policy No, Kundennummer, Customer ID', examples: ['Patient-Nr. 48213', 'Policy No: AB-1234-XY', 'Kundennummer 99812'], conditions: 'The value must contain a digit',
     // labelled identifiers: "Patient-Nr. 48213", "Policy No: AB-1234-XY", "Kundennummer 99812"
     re: /\b(?:(?:Patienten|Patient|Kunden|Versicherten|Mitarbeiter|Personal|Policen|Vertrags|Fall|Akten|Konto|Customer|Policy|Case|Account|Member|Employee|Passport|Pass|Steuer|Tax|User|Device|Medical[ \t]Record|Record|Driver'?s?[ \t]License|License|Licence|Certificate|National)[-\s_]?(?:nummer|nr\.?|no\.?|number|identifier|id|ID)|MRN|SSN)(?![\p{L}])[:\s#*|"'=]*([A-Z0-9][A-Z0-9-/.]{3,})/giu,
     group: 1,
     validate: (m) => /\d/.test(m), // "| Employee ID | Name |" is a table header
   },
-];
+] as Rule[]).map((r) => ({ ...r, re: sameLine(r.re) }));
 
 // Self-introductions catch names even when typed in lowercase ("my name is max mustermann"),
 // which the cased BERT model misses.
@@ -184,7 +243,10 @@ export function detectRegex(text: string, opts: { financialPolicy?: FinancialPol
     ...detectIds(text),
     ...detectPeopleAndOrgs(text),
     ...detectAddresses(text),
+    ...detectByColumn(text),
+    ...detectBuildings(text),
     ...detectHealth(text),
+    ...detectDemographic(text),
     ...detectFinancial(text, opts.financialPolicy),
   ];
   for (const rule of RULES) {
@@ -203,5 +265,14 @@ export function detectRegex(text: string, opts: { financialPolicy?: FinancialPol
       out.push({ start, end: start + value.length, text: value, type: rule.type, source: 'regex', score: 1 });
     }
   }
-  return out;
+  return out.map(withinCell).filter((e): e is Entity => e !== null);
 }
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+export const REGEX_CATALOG: RuleInfo[] = [
+  ...RULES.map((r) => ({ id: r.id, group: 'detect' as const, type: r.type, file: 'regex.ts', definition: r.definition, examples: r.examples, conditions: r.conditions, re: r.re, validate: r.validate })),
+  { id: 'name-intro', group: 'detect', type: 'PERSON', file: 'regex.ts', definition: 'Name after a self-introduction, also typed in lowercase', examples: ['my name is max mustermann', 'je m\'appelle Julie Favre', 'mi chiamo Marco Rossi'], conditions: 'Stops at function words (and, from, please …)', re: NAME_INTRO },
+  { id: 'code-words', group: 'exclude', type: 'ID_NUMBER', file: 'regex.ts', definition: 'Standards, products and units that look like codes are not identifiers', examples: ['ISO27001', 'COVID-19', 'SHA256', 'RTX4090'], re: CODE_WORDS },
+  { id: 'not-personal-code', group: 'exclude', type: 'ID_NUMBER', file: 'regex.ts', definition: 'Codes of banks, securities and message formats, and timestamps: not personal', examples: ['CH-8001', 'DEUTDEFF500', 'DE0008471021', 'MT202COV', '2022-02-16T10'], re: NOT_PERSONAL_CODE },
+];

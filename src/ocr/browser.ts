@@ -2,6 +2,9 @@
 // for German, French, Italian and English, all bundled with the extension (dist/ocr, dist/models/tessdata_best):
 // nothing is downloaded. The worker starts on first use and is shut down again after a quiet minute.
 import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
+import { cleanOcr } from './clean';
+
+export { cleanOcr };
 
 const LANGS = ['deu', 'fra', 'ita', 'eng'];
 /** ~300 dpi: the resolution Tesseract is trained for. Capped so huge pages don't exhaust memory. */
@@ -64,16 +67,6 @@ async function recognize(image: HTMLCanvasElement | Blob | Uint8Array, onProgres
   });
   queue = job.catch(() => {});
   return job;
-}
-
-/** Undo typical OCR artefacts: hyphenated line breaks, stray spaces before punctuation, runs of blank lines. */
-export function cleanOcr(text: string): string {
-  return text
-    .replace(/(\p{Ll})-\n(\p{Ll})/gu, '$1$2')
-    .replace(/[ \t]+([,.;:!?])/g, '$1')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }
 
 /** Render a pdf.js page at ~300 dpi to a canvas, binarisation is left to Tesseract (it does it adaptively). */

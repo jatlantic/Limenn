@@ -1,7 +1,7 @@
 // FINANCIAL detection: amounts that describe a person's finances (salary, bonus, rent, deposit, debt, balance).
 // Business amounts (invoice lines and totals) stay readable by default, because the model needs them to be
 // useful. Policy 'all' redacts every amount.
-import type { Entity } from './types';
+import type { Entity, RuleInfo } from './types';
 
 const CUR = String.raw`(?:CHF|SFr\.|Fr\.|sFr\.|EUR|€|USD|US\$|\$|£|GBP)`;
 const CUR_WORD = String.raw`(?:CHF|Fr\.|Franken|francs?|franchi|EUR|Euro|euros?|€|USD|Dollar|dollars?)`;
@@ -68,3 +68,11 @@ export function detectFinancial(text: string, policy: FinancialPolicy = 'context
     .filter((a) => all || inContext(text, a.start, a.end))
     .map((a) => ({ start: a.start, end: a.end, text: text.slice(a.start, a.end), type: 'FINANCIAL' as const, source: 'regex' as const, score: 0.9 }));
 }
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+export const FINANCE_CATALOG: RuleInfo[] = [
+  { id: 'amount', group: 'detect', type: 'FINANCIAL', file: 'finance.ts', definition: 'Amount with a currency (CHF, Fr., EUR, €, USD, $, £) or a shorthand (50k, 3 Mio.)', examples: ["CHF 1'790.00", '€ 1.200,50', "108'000 Fr.", '50k'], conditions: "Policy 'none' (default): never masked · 'context': only with a personal-finance word nearby · 'all': always", re: AMOUNT_RE },
+  { id: 'finance-keyword', group: 'detect', type: 'FINANCIAL', file: 'finance.ts', definition: `${new Set(KEYWORDS).size} personal-finance words (salary, rent, deposit, debt, Lohn, Miete, loyer, stipendio …) that make an amount personal under policy 'context'`, examples: ['salary', 'Mietzins', 'loyer', 'debt'], conditions: 'Within 60 characters before the amount on the same line, or 30 after', re: KEYWORD_RE },
+  { id: 'finance-statement', group: 'detect', type: 'FINANCIAL', file: 'finance.ts', definition: 'Documents in which every amount is the person\'s own money (bank statement, payslip, tax notice)', examples: ['Kontoauszug', 'bank statement', 'payslip'], conditions: "Under policy 'context' all amounts of such a document are masked", re: STATEMENT_RE },
+];

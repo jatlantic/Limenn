@@ -1,7 +1,8 @@
 // Extra structured detectors: dates in more languages/styles, identifiers (labelled and code-shaped),
 // and person/organisation patterns that the cased NER model misses (lowercase chat names, ALL-CAPS headers,
 // sign-offs, "SURNAME, Firstname", clinics, companies by legal form).
-import type { Entity, EntityType } from './types';
+import { isPublicTerm } from './public-terms';
+import type { Entity, EntityType, RuleInfo } from './types';
 
 const e = (text: string, start: number, end: number, type: EntityType, score = 0.95): Entity => ({
   start,
@@ -235,6 +236,74 @@ const NAME_FIELD = new RegExp(
 );
 // "BOURCARD, Zoey" · "RIVIÈRE, Claude"
 const INVERTED = /(?<![\p{L}])(\p{Lu}[\p{Lu}'’-]{1,}),\s(\p{Lu}[\p{Ll}'’-]+)(?![\p{L}])/gu;
+// Accounting exports name the account holder in ALL CAPS, alone in a cell or line: "MOELLER, OLGA", "BOTHA, JA",
+// "LINAKER, S-L MISS", "SUBRAMONY, LOGAN & MAGGIE", "LOTTER, NJ(SOLD)". Only whole cells/lines, so a capitalised
+// heading in running text ("NOTE, PLEASE READ THE …") is not taken for a name.
+const CAPS_WORD = "\\p{Lu}[\\p{Lu}'’.-]*";
+const CAPS_INVERTED = new RegExp(
+  `(?<=^|[\\t\\n|]|[ \\t]-[ \\t])[ \\t]*(\\p{Lu}[\\p{Lu}'’-]+(?:[ \\t]\\p{Lu}[\\p{Lu}'’-]+){0,2},[ \\t]?${CAPS_WORD}(?:[ \\t](?:&[ \\t])?${CAPS_WORD}){0,4})[ \\t]*(?=#|\\(|[\\t\\n|]|$)`,
+  'gmu',
+);
+// Customer/debtor ledgers: "MOE001-D1 - MOELLER, OLGA", "HEL001-D4 - HELEN BLYTH VAN NIEKERK", "CLA001-D26 - CLAASSEN
+// PROPERTY HOLDINGS (SOLD)". The account code is found by detectIds; the rest of the cell is the holder's name.
+const ACCOUNT_LINE = /(?<=^|[\t\n|])[ \t]*[A-Z]{2,5}\d{2,6}(?:-[A-Z0-9]{1,6})?[ \t]+[-–][ \t]+([^\t\n|]{2,90}?)[ \t]*(?=[\t\n|]|$)/gmu;
+const HOLDER_TAIL = /(?:[ \t]*#)?[ \t]*\((?:SOLD|sold|Sold|closed|CLOSED)\)$|[ \t]*#$|(?:[ \t]+(?:MR|MRS|MS|MISS|DR|PROF|ADV))+$/;
+const HOLDER_ORG = /\b(?:HOLDINGS?|PROPERT(?:Y|IES)|PTY|LTD|CC|TRUST|INVESTMENTS?|ESTATES?|GmbH|AG|SA|Inc|LLC|Ltd|Trust|Holdings)\b/;
+const CAPS_NOTE_WORDS = new Set(
+  'A AN THE OF TO FOR AND OR NOT NO IS ARE WAS WERE BE BEEN WILL WOULD HAS HAVE HAD PAID PAYMENT THANK THANKS YOU PLEASE SEE NOTE NOTED NOMINATED ATTENDING ATTENIDNG ATTEND REMINDER MEETING AGM SENT RECEIVED CALLED CALL EMAIL BALANCE INVOICE TOTAL'.split(' '),
+);
+const HONORIFIC_TAIL = /(?:[ \t]+(?:MR|MRS|MS|MISS|DR|PROF|ADV))+$/;
+
+/** Name of an account holder without the ledger's "(SOLD)", "#" and honorific suffixes. */
+function holderName(raw: string): string {
+  let v = raw.trim();
+  for (let prev = ''; prev !== v; ) {
+    prev = v;
+    v = v.replace(HOLDER_TAIL, '').trim();
+  }
+  return v;
+}
+
+function detectAccountHolders(text: string, out: Entity[]) {
+  ACCOUNT_LINE.lastIndex = 0;
+  for (const m of text.matchAll(ACCOUNT_LINE)) {
+    const v = holderName(m[1]);
+    const words = v.split(/[\s,&]+/).filter(Boolean);
+    // Names only: letters (no amounts, dates or descriptions like "Water (2026-03-31 …)"), at most 8 words.
+    if (!words.length || words.length > 8 || /\d/.test(v) || !/\p{Lu}/u.test(v)) continue;
+    if (!words.every((w) => /^\p{Lu}/u.test(w) || /^(?:van|von|de|der|du|le|la|da|di|del|den|ter|ten)$/i.test(w))) continue;
+    const start = m.index! + m[0].lastIndexOf(m[1]);
+    out.push(e(text, start, start + v.length, HOLDER_ORG.test(v) ? 'ORG' : 'PERSON', 0.95));
+  }
+  CAPS_INVERTED.lastIndex = 0;
+  for (const m of text.matchAll(CAPS_INVERTED)) {
+    const v = m[1].replace(HONORIFIC_TAIL, '');
+    const [surname] = v.split(',');
+    if (FLOOR_WORD.test(surname) || /\d/.test(v)) continue;
+    // Notes in capitals are not names: "NOT ATTENDING, NOMINATED A PROXY", "PAID, THANK YOU".
+    if (v.split(/[\s,&]+/).some((w) => CAPS_NOTE_WORDS.has(w))) continue;
+    const start = m.index! + m[0].indexOf(m[1]);
+    out.push(e(text, start, start + v.length, HOLDER_ORG.test(v) ? 'ORG' : 'PERSON', 0.9));
+  }
+}
+
+// Vehicle registrations near a vehicle word: "registration EC 321-654", "Toyota Fortuner, EC 456-789",
+// "Kennzeichen ZH 123456", "CA 123-456", "ND 12345", Gauteng "YZ 14 NH GP". Spaces only: a tab is a cell border.
+const PLATE = /(?<![\p{L}\p{N}])[A-Z]{1,3} ?\d{2,6}(?:[ -]\d{2,4})?(?: [A-Z]{1,3}){0,2}(?![\p{L}\p{N}]|-\d)/gu;
+const VEHICLE_CONTEXT = /(?:vehicle|registration|reg\.|number plate|licen[cs]e plate|plate|car\b|bakkie|Toyota|Suzuki|Volkswagen|VW|BMW|Mercedes|Ford|Nissan|Hyundai|Kia|Honda|Mazda|Renault|Fahrzeug|Kennzeichen|Auto|véhicule|plaque|immatriculation|veicolo|targa)/i;
+
+function detectPlates(text: string, out: Entity[]) {
+  PLATE.lastIndex = 0;
+  for (const m of text.matchAll(PLATE)) {
+    const v = m[0];
+    if (!/\d/.test(v) || !/[A-Z]/.test(v) || /^(?:ISO|EN|DIN|IEC|RFC|CVE|ART|Rule|Unit|Page|No|Nr)\b/i.test(v)) continue;
+    // A plate is letters + digits with a separator or province code; plain "INV01437" codes are left to detectIds.
+    if (!/[ -]/.test(v)) continue;
+    const before = text.slice(Math.max(0, m.index! - 60), m.index!);
+    if (!VEHICLE_CONTEXT.test(before)) continue;
+    out.push(e(text, m.index!, m.index! + v.length, 'ID_NUMBER', 0.9));
+  }
+}
 /** Floor markers in German addresses: "3. OG", "EG", "DG". */
 export const FLOOR_WORD = /^(?:OG|EG|UG|DG|KG|OBERGESCHOSS|ERDGESCHOSS|DACHGESCHOSS)$/;
 /** Street names, also abbreviated: "Marktstr", "Bahnhofstrasse", "Rosenweg". */
@@ -254,14 +323,23 @@ const FAMILY = /(?<![\p{L}])(?:Familie|Fam\.|famille|Famille|famiglia|Famiglia)[
 const SPEAKER = /(?:^|\n)[ \t]*(?:\[\d{1,2}:\d{2}\][ \t]*)?(\p{Lu}[\p{Ll}'’-]+(?:[ \t]\p{Lu}[\p{Ll}'’-]+)?)\s\((?:Support|Kundendienst|Service|Agent|Bot|Team|Assistenza)\)\s?:/gu;
 
 const ORG_HEAD = String.raw`(?:Versicherung|Versicherungen|Krankenkasse|Krankenversicherung|Assurance|Assurances|Assicurazione|Assicurazioni|Cassa malati|Caisse maladie|Bank|Banque|Banca|Privatbank|Kantonalbank|Banca cantonale|Banque cantonale|Gymnasium|Kantonsschule|Primarschule|Sekundarschule|Lycée|Collège|Liceo|Scuola media|Klinik|Clinique|Clinic|Spital|Spitäler|Hôpital|Hospital|Ospedale|Clinica|Praxis|Gruppenpraxis|Arztpraxis|Cabinet|Cabinet médical|Studio medico|Kanzlei|Anwaltskanzlei|Étude|Studio legale|Fiduciaire|Treuhand|Fiduciaria|Schule|École|Scuola|Kita|Crèche|Asilo|Pflegeheim|EMS|Casa anziani|Apotheke|Pharmacie|Farmacia)`;
+// A company name: 1–5 capitalised words ("Ubuntu Glass & Aluminium"), with its legal form when one follows.
+const COMPANY_NAME = String.raw`\p{Lu}[\p{L}'’.-]*(?:(?:[ ](?:&|and)[ ]|[ ])\p{Lu}[\p{L}'’.-]*){0,4}(?:[ ](?:\(Pty\)[ ]Ltd\.?|Pty[ ]Ltd\.?|\(Pty\)|CC|NPC|Inc\.?|Ltd\.?|Limited))?`;
 const ORG_RES = [
   // "Klinik Bethanien", "Clinique La Colline", "Clinica Sant'Anna", "Praxis Dr. Huber"
-  new RegExp(`${NB}${ORG_HEAD}[ \\t](?:(?:La|Le|Les|des|du|de|di|am|im|zum|zur|St\\.|Sankt|San|Santa|Dr\\.)[ \\t])?\\p{Lu}[\\p{L}'’-]+(?:[ \\t]\\p{Lu}[\\p{L}'’-]+)?`, 'gu'),
+  new RegExp(`${NB}${ORG_HEAD}[ ](?:(?:La|Le|Les|des|du|de|di|am|im|zum|zur|St\\.|Sankt|San|Santa|Dr\\.)[ ])?\\p{Lu}[\\p{L}'’-]+(?:[ ]\\p{Lu}[\\p{L}'’-]+)?`, 'gu'),
   // "Lindenhof Clinic", "Hirslanden Klinik", "Helvetia Versicherungen", "Zuger Kantonalbank"
-  new RegExp(`${NB}\\p{Lu}[\\p{L}'’-]+[ \\t](?:Clinic|Hospital|Klinik|Spital|Praxis|Fiduciaire|Treuhand|Versicherung|Versicherungen|Assurances?|Assicurazioni|Insurance|Bank|Kantonalbank|Privatbank|Apotheke|Pharmacy|Pharmacie|Farmacia|School|Schule|Gymnasium)${NA}`, 'gu'),
+  new RegExp(`${NB}\\p{Lu}[\\p{L}'’-]+[ ](?:Clinic|Hospital|Klinik|Spital|Praxis|Fiduciaire|Treuhand|Versicherung|Versicherungen|Assurances?|Assicurazioni|Insurance|Bank|Kantonalbank|Privatbank|Apotheke|Pharmacy|Pharmacie|Farmacia|School|Schule|Gymnasium)${NA}`, 'gu'),
   // Company by legal form: "Favre Immobilier SA", "Limmat Consulting GmbH", "Seeland Property AG", "Jura Services Sàrl"
   // "Brunner & Keller Treuhand AG", "Meier und Partner GmbH": partners joined by &/und/and/et belong to the name.
-  new RegExp(`${NB}(?:\\p{Lu}[\\p{L}&'’.-]*(?:[ \\t](?:&|\\+|und|and|et|e)[ \\t]|[ \\t])){1,4}(?:AG|GmbH|SA|Sàrl|SARL|Sagl|SAGL|Ltd\\.?|LLC|Inc\\.|KG|S\\.A\\.|S\\.p\\.A\\.|Genossenschaft|Stiftung|Fondation|Fondazione)${NA}`, 'gu'),
+  new RegExp(`${NB}(?:\\p{Lu}[\\p{L}&'’.-]*(?:[ ](?:&|\\+|und|and|et|e)[ ]|[ ])){1,4}(?:AG|GmbH|SA|Sàrl|SARL|Sagl|SAGL|Ltd\\.?|LLC|Inc\\.|KG|S\\.A\\.|S\\.p\\.A\\.|Genossenschaft|Stiftung|Fondation|Fondazione)${NA}`, 'gu'),
+  // South African / English legal forms: "Blue Crane Painters CC", "Sandstone Property Partners (Pty) Ltd",
+  // "Smith Ndlovu Attorneys", "Ubuntu Housing NPC", "Mabuza Family Trust", "SMITH NDLOVU INC."
+  new RegExp(`${NB}(?:\\p{Lu}[\\p{L}&'’.-]*(?:[ ](?:&|and)[ ]|[ ])){1,5}(?:\\(Pty\\)[ ]Ltd\\.?|Pty[ ]Ltd\\.?|\\(Pty\\)|\\(RF\\)[ ]NPC|CC|NPC|Inc\\.?|INC\\.?|Incorporated|Attorneys|ATTORNEYS|Limited|Ltd\\.?|LTD\\.?|Trust|TRUST)${NA}`, 'gu'),
+  // Companies by context, also without a legal form: the name right before its registration or VAT number
+  // ("Blue Crane Painters · Reg 2014/130186/23"), or after "represented by", "c/o", "on behalf of", "trading as".
+  new RegExp(`${NB}${COMPANY_NAME}(?=[ ]*[·,|–-]?[ ]*(?:Reg(?:istration)?\\.?(?:[ ]No\\.?|[ ]number)?|VAT(?:[ ]No\\.?)?|CK|CIPC)[ \\t:]*(?:No\\.?[ ]*)?\\d)`, 'gu'),
+  new RegExp(`(?<=(?:represented[ ]by|c\\/o|on[ ]behalf[ ]of|trading[ ]as|t\\/a|managing[ ]agents?:?)[ ]+)${COMPANY_NAME}`, 'gu'),
 ];
 const GENERIC_ORG_WORDS = new Set(
   (
@@ -272,11 +350,11 @@ const GENERIC_ORG_WORDS = new Set(
     'united kingdom states republic european swiss world'
   ).split(' '),
 );
-const ORG_LEAD_STOP = /^(?:Die|Der|Das|Den|Dem|Des|Le|La|Les|The|A|An|Un|Une|Il|Lo|Bei|Von|Vom|Zur|Zum|Chez|At|For|Für|Bailleresse|Bailleur|Vermieter|Arbeitgeber|Employer|Employeur)\s/;
+const ORG_LEAD_STOP = /^(?:(?:Die|Der|Das|Den|Dem|Des|Le|La|Les|The|A|An|Un|Une|Il|Lo|Bei|Von|Vom|Zur|Zum|Chez|At|For|Für|Bailleresse|Bailleur|Vermieter|Arbeitgeber|Employer|Employeur|Dear|To|From|By|Per|Re|Attention|Attn|Landlord|Lessor|Agent|Supplier|Contractor|Messrs)\s)+/;
 
 // Streets without a recognisable suffix are still addresses when a Swiss/German postcode follows:
 // "Spalenberg 57, 4051 Basel", "Im Lot 3\n8610 Uster", "Via Nassa 5, 6900 Lugano"
-const STREET_BEFORE_POSTCODE = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}.'’-]+(?:[ \t][\p{L}.'’-]+){0,3}[ \t]\d{1,4}[a-z]?(?=,?[ \t]*(?:\n[ \t]*)?(?:CH-|D-|DE-|A-)?\d{4,5}[ \t]\p{Lu})/gu;
+const STREET_BEFORE_POSTCODE = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}.'’-]+(?:[ ][\p{L}.'’-]+){0,3}[ ]\d{1,4}[a-z]?(?=,?[ ]*(?:\n[ \t]*)?(?:CH-|D-|DE-|A-)?\d{4,5}[ ]\p{Lu})/gu;
 
 export function detectAddresses(text: string): Entity[] {
   STREET_BEFORE_POSTCODE.lastIndex = 0;
@@ -291,6 +369,109 @@ export function detectAddresses(text: string): Entity[] {
     }
     return e(text, s, s + v.length, 'ADDRESS', 0.9);
   });
+}
+
+// Sectional-title buildings and complexes ("The Willows", "Disa Villas") have no shape of their own; they are found
+// by what stands around them and typed ADDRESS (where someone lives). Every other mention of the same name is
+// then caught when the document is cleaned (known values are repeated, also in capitals: "THE WILLOWS").
+const BUILDING_NAME = "(?:The[ ]|THE[ ])?\\p{Lu}[\\p{L}'’-]+(?:[ ]\\p{Lu}[\\p{L}'’-]+){0,3}";
+const COMPLEX_WORD = 'Villas|Gardens|Heights|Manor|Mews|Lodge|Mansions|Towers|Estate|Village|Ridge|Terraces|Flats|Apartments|Residences';
+const BUILDING_RES: RegExp[] = [
+  // "The Willows Body Corporate", "THE WILLOWS BODY CORPORATE", "Disa Villas Homeowners Association"
+  new RegExp(`${NB}(${BUILDING_NAME})(?=[ ](?:Body[ ]Corporate|BODY[ ]CORPORATE|Homeowners'?[ ]Association|HOA|Sectional[ ]Title[ ]Scheme)${NA})`, 'gu'),
+  // "Sectional Title Scheme The Willows", "scheme known as Disa Villas", "SS The Willows", "complex Disa Villas"
+  new RegExp(`(?:Sectional[ ]Title[ ]Scheme|[Ss]cheme(?:[ ]known[ ]as)?|[Cc]omplex(?:[ ]known[ ]as)?|(?<![\\p{L}])SS)[ \\t:]+(${BUILDING_NAME})${NA}`, 'gu'),
+  // "Unit 18, The Willows", "Unit 7 Disa Villas", "Flat 3, Kudu Court", "Door 12, Sea Breeze"
+  new RegExp(`(?<![\\p{L}])(?:Unit|UNIT|Flat|FLAT|Door|Section|Apartment|Apt\\.?)[ ]\\d{1,4}[A-Za-z]?,?[ ]+(${BUILDING_NAME})${NA}`, 'gu'),
+  // A complex word at the end: "Disa Villas", "Protea Gardens", "Seaview Heights", "Kudu Mews"
+  new RegExp(`${NB}((?:The[ ])?\\p{Lu}[\\p{L}'’-]+(?:[ ]\\p{Lu}[\\p{L}'’-]+)?[ ](?:${COMPLEX_WORD}|${COMPLEX_WORD.toUpperCase()}))${NA}`, 'gu'),
+];
+/** Words before a complex word that make it a description, not a name: "Real Estate", "Insolvent Estate". */
+const NOT_BUILDING = /^(?:Real|Insolvent|Deceased|Late|Global|Olympic|Student|Retirement|Holiday|Industrial|Business|Office|Wine|Game|Housing|Property|Council|Estate|Unit|Section|Body|Street|Road|Drive|Avenue|Lane|Close|Crescent|Way)$/i;
+
+export function detectBuildings(text: string): Entity[] {
+  const out: Entity[] = [];
+  for (const re of BUILDING_RES) {
+    re.lastIndex = 0;
+    for (const m of text.matchAll(re)) {
+      let v = m[1];
+      let s = m.index! + m[0].indexOf(v);
+      // A leading label or salutation is not part of the name: "Re The Willows", "Owner Disa Villas".
+      const words = v.split(/[ \t]+/);
+      const first = words[0].replace(/^(?:The|THE)$/, '') ? words[0] : words[1] ?? '';
+      if (!first || NOT_BUILDING.test(first) || GENERIC_ORG_WORDS.has(first.toLowerCase())) continue;
+      if (/^(?:Re|Dear|To|From|Attention|Attn|Owner|Tenant|Resident)$/i.test(words[0]) && words.length > 1) {
+        s += v.indexOf(words[1]);
+        v = v.slice(v.indexOf(words[1]));
+      }
+      out.push(e(text, s, s + v.length, 'ADDRESS', 0.9));
+    }
+  }
+  return out;
+}
+
+// Tables (spreadsheets, Word tables): the header row says what a column holds. "Owner", "Resident" or "Emergency
+// contact" columns hold people even where the name model misses them (no sentence around a cell), "Postal address"
+// a whole address, "ID number" an identifier. Header cells must match exactly, so data rows rarely qualify.
+const COLUMN_TYPES: [RegExp, EntityType][] = [
+  [/^(?:owners?|residents?|tenants?|occupants?|lessee|lessor|applicants?|debtors?|members?|trustees?|directors?|landlord|guarantor|surety|(?:full |owner |tenant |resident |contact |debtor )?names?|contact(?: person| name)?|emergency contact|next of kin|account holder|account name|mieter(?:in)?|eigentümer(?:in)?|vermieter(?:in)?|kontaktperson|vorname|nachname)$/i, 'PERSON'],
+  [/^(?:suppliers?|contractors?|vendors?|company|service provider|managing agent|employer|lieferant|firma|arbeitgeber)$/i, 'ORG'],
+  [/^(?:marital status|civil status|relationship status|familienstand|zivilstand|[ée]tat civil|situation familiale|stato civile)$/i, 'MARITAL_STATUS'],
+  [/^(?:occupation|profession|job title|job|position|designation|beruf|berufsbezeichnung|t[äa]tigkeit|funktion|m[ée]tier|fonction|professione|occupazione|mansione)$/i, 'OCCUPATION'],
+  [/^(?:(?:postal|physical|street|home|residential|billing|forwarding|previous) address|address|adresse|anschrift|postanschrift|wohnadresse)$/i, 'ADDRESS'],
+  [/^(?:id(?: number| no\.?)?|identity number|sa id(?: number)?|passport(?: no\.?| number)?|account(?: no\.?| number)?|reg(?:istration)?\.? ?no\.?|registration number|registration|company reg(?:istration)?\.? no\.?|vat no\.?|tax number|kontonummer|steuernummer)$/i, 'ID_NUMBER'],
+];
+const EMPTY_CELL = /^(?:vacant|n\/?a|none|nil|tbc|tba|unknown|-+|—|–|\?)$/i;
+
+const columnType = (label: string) => COLUMN_TYPES.find(([re]) => re.test(label.trim().replace(/:$/, '')))?.[1];
+
+export function detectByColumn(text: string): Entity[] {
+  const out: Entity[] = [];
+  const cell = (s: number, raw: string, type: EntityType) => {
+    const v = raw.trim();
+    const ok =
+      v.length >= 2 && v.length <= 120 && !EMPTY_CELL.test(v) && !v.includes('@') && !columnType(v) &&
+      (type === 'ID_NUMBER' ? /\d/.test(v) : type === 'ADDRESS' ? /\p{L}/u.test(v) : /\p{L}/u.test(v) && !/\d/.test(v));
+    if (!ok) return;
+    const at = s + raw.indexOf(v);
+    out.push(e(text, at, at + v.length, type === 'PERSON' && HOLDER_ORG.test(v) ? 'ORG' : type, 0.9));
+  };
+  let colTypes: (EntityType | undefined)[] | null = null;
+  let prevTabbed = false;
+  for (let pos = 0; pos <= text.length; ) {
+    let end = text.indexOf('\n', pos);
+    if (end < 0) end = text.length;
+    const tab = text.indexOf('\t', pos);
+    const tabbed = tab >= 0 && tab < end;
+    if (!tabbed) colTypes = null;
+    else {
+      const cells: [number, string][] = [];
+      for (let cs = pos; cs <= end; ) {
+        let ce = text.indexOf('\t', cs);
+        if (ce < 0 || ce > end) ce = end;
+        cells.push([cs, text.slice(cs, ce)]);
+        cs = ce + 1;
+      }
+      // Key/value table ("Tenant | Xolani Mabuza", "ID number | 8001015009087"): every row starts with a label. A
+      // two-column header ("Owner | Amount") is told apart by its next row, which starts with data, not a label.
+      const nextEnd = text.indexOf('\n', end + 1);
+      const next = end < text.length ? text.slice(end + 1, nextEnd < 0 ? text.length : nextEnd) : '';
+      const kv = cells.length === 2 && !colTypes && (prevTabbed || !next.includes('\t') || !!columnType(next.slice(0, next.indexOf('\t'))));
+      const label = kv ? columnType(cells[0][1]) : undefined;
+      if (label) {
+        // Key/value table: "Tenant | Xolani Mabuza", "ID number | 8001015009087".
+        cell(cells[1][0], cells[1][1], label);
+        colTypes = null;
+      } else if (!prevTabbed || !colTypes) {
+        // First row of a table: read the column types from its header cells.
+        const types = cells.map(([, h]) => columnType(h));
+        colTypes = types.filter(Boolean).length && !prevTabbed ? types : null;
+      } else cells.forEach(([s, raw], col) => colTypes![col] && cell(s, raw, colTypes![col]!));
+    }
+    prevTabbed = tabbed;
+    pos = end + 1;
+  }
+  return out;
 }
 
 export function detectPeopleAndOrgs(text: string): Entity[] {
@@ -322,6 +503,8 @@ export function detectPeopleAndOrgs(text: string): Entity[] {
     if (FLOOR_WORD.test(m[1]) || STREET_WORD.test(m[2]) || /^\.?[ \t]*\d/.test(text.slice(m.index! + m[0].length))) continue;
     out.push(e(text, m.index!, m.index! + m[0].length, 'PERSON', 0.9));
   }
+  detectAccountHolders(text, out);
+  detectPlates(text, out);
   for (const re of ORG_RES) {
     re.lastIndex = 0;
     for (const m of text.matchAll(re)) {
@@ -335,8 +518,99 @@ export function detectPeopleAndOrgs(text: string): Entity[] {
       if (v.split(/\s+/).length < 2) continue;
       // "Critical Illness Insurance", "Bank Security Team": the name part must not be a generic word.
       if (v.split(/\s+/).some((w) => GENERIC_ORG_WORDS.has(w.toLowerCase()))) continue;
+      // Public banks and bodies ("Standard Bank", "Capitec"): the same list that filters the models.
+      if (isPublicTerm(v)) continue;
       out.push(e(text, s, s + v.length, 'ORG', 0.9));
     }
   }
   return out;
 }
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+const S = 'structured.ts';
+const many = (id: string, group: RuleInfo['group'], type: string, items: [string, string[], RegExp][], conditions?: string): RuleInfo[] =>
+  items.map(([definition, examples, re], i) => ({ id: `${id}-${i + 1}`, group, type, file: S, definition, examples, re, conditions }));
+
+const COLUMN_EXAMPLES: Partial<Record<EntityType, string[]>> = {
+  PERSON: ['Owner', 'Resident', 'Emergency contact', 'Account holder', 'Mieter'],
+  ORG: ['Supplier', 'Contractor', 'Managing agent', 'Arbeitgeber'],
+  ADDRESS: ['Postal address', 'Address', 'Anschrift'],
+  ID_NUMBER: ['ID number', 'Account no', 'Reg. No.', 'VAT No.', 'Registration'],
+  MARITAL_STATUS: ['Marital status', 'Zivilstand', 'État civil'],
+  OCCUPATION: ['Occupation', 'Position', 'Beruf', 'Job title'],
+};
+
+export const STRUCTURED_CATALOG: RuleInfo[] = [
+  // dates
+  ...many('date', 'detect', 'DATE', [
+    ['Day + month name (+ year), DE/FR/IT/EN', ['20 mars 2026', '1er août 2025', '24th September 2026', '3. März', 'il 3 marzo'], DATE_RES[0]],
+    ['Month name + day (+ year), EN', ['September 24th, 2026', 'July 11, 1974', 'March 3rd'], DATE_RES[1]],
+    ['Day.month.2-digit year', ['05.01.26', '27/10/93'], DATE_RES[2]],
+    ['US month/day/year', ['01/16/2026'], DATE_RES[3]],
+    ['Year/month/day', ['2026/03/01'], DATE_RES[4]],
+    ['US short month/day/2-digit year', ['3/14/26'], DATE_RES[5]],
+    ['Month/year period (CVs, contracts)', ['03/2019', '3.2019'], DATE_RES[6]],
+    ['Month name + year', ['März 2019', 'mars 2019', 'marzo 2019', 'January 2026'], DATE_RES[7]],
+  ]),
+  { id: 'year-context', group: 'detect', type: 'DATE', file: S, definition: 'A bare year that is a date about someone: born in, since, until, from …', examples: ['born in 1974', 'seit 2019', 'depuis 2015'], re: YEAR_CONTEXT },
+  { id: 'year-range', group: 'detect', type: 'DATE', file: S, definition: 'Year ranges; only the years are masked', examples: ['between 1982 and 1984', 'zwischen 1982 und 1984', '1982–1984'], re: YEAR_RANGE },
+  // identifiers
+  { id: 'labelled-id-2', group: 'detect', type: 'ID_NUMBER', file: S, definition: `Code after one of ${ID_LABELS.length} labels (invoice, customer, patient, policy, account, passport, vehicle … in DE/FR/IT/EN)`, examples: ['Invoice no. 2025-1088', 'Kundennummer: 705077', 'N° patient 834126', 'Matricule: 64666'], conditions: 'At least 3 digits; not a bare year; AHV and IBAN have their own rules', re: LABELLED_ID },
+  { id: 'code-id', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Code-shaped token without a label: 1–3 letters + 4 or more digits', examples: ['W585016', 'T-35852', 'BL-87198', 'AB-48213-X'], conditions: 'Not a standard or unit (see code-stop)', re: CODE_ID },
+  { id: 'code-stop', group: 'exclude', type: 'ID_NUMBER', file: S, definition: 'Standards and technical codes that look like IDs', examples: ['ISO-27001', 'COVID-19', 'USB3000'], re: CODE_STOP },
+  { id: 'case-ref', group: 'detect', type: 'CASE_REF', file: S, definition: 'Case or file reference (Aktenzeichen) after its label', examples: ['Az. 12 O 345/24', 'Aktenzeichen: VN-2026-00412', 'Case No. 2024/118', 'Unser Zeichen 4711/26-ks'], conditions: 'At least 3 digits', re: CASE_REF },
+  ...many('court-ref', 'detect', 'ID_NUMBER', [
+    ['Swiss Federal Court number', ['4A_123/2020', '6B_1234/2019'], COURT_REFS[0]],
+    ['Cantonal court/procedure number with a court word within 40 characters', ['2024.123 Urteil vom 3. Mai'], COURT_REFS[1]],
+  ]),
+  { id: 'plural-nos', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Several application numbers after nos./Nrn.; each number is masked', examples: ['nos. 511 and 513', 'Nrn. 3201/19, 3202/19'], re: PLURAL_NOS },
+  ...many('swiss-id', 'detect', 'ID_NUMBER', [
+    ['Swiss vehicle plate: canton + 3–6 digits', ['ZH 123456', 'TI 98765'], OTHER_IDS[0]],
+    ['Swiss health insurance card number (20 digits, 807…)', ['80756 0123 4567 8901 234'], OTHER_IDS[1]],
+    ['GLN (13 digits, 76…)', ['7601000123456'], OTHER_IDS[2]],
+    ['ZSR number: letter + 6 digits', ['Z123456'], OTHER_IDS[3]],
+    ['Vehicle identification number (17 characters)', ['WVWZZZ1JZXW000001'], OTHER_IDS[4]],
+  ], '"BE 2025"-like year or postcode shapes are skipped'),
+  { id: 'vehicle-plate', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Vehicle plate near a vehicle word (registration, Toyota, Kennzeichen …), incl. Gauteng plates', examples: ['EC 321-654', 'CA 123-456', 'YZ 14 NH GP', 'ND 12345'], conditions: 'A vehicle word within 60 characters before; letters + digits with a separator; spaces only', re: PLATE },
+  { id: 'vehicle-context', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Vehicle words that make a plate-shaped code a plate', examples: ['registration', 'Toyota', 'Kennzeichen', 'bakkie'], re: VEHICLE_CONTEXT },
+  // people
+  { id: 'chat-intro', group: 'detect', type: 'PERSON', file: S, definition: 'Name after "this is / hier ist / c\'est / sono", only after a greeting, at line start or after a speaker', examples: ['hi, this is steven murphy', 'hallo, hier ist eduard burri'], re: INTRO },
+  { id: 'greeting', group: 'detect', type: 'PERSON', file: S, definition: 'Name after a greeting, followed by , or !', examples: ['Hi Steven,', 'Dear Ms Meier,', 'Liebe Frau Huber,', 'Bonjour Claire,'], re: GREETING },
+  { id: 'thanks', group: 'detect', type: 'PERSON', file: S, definition: 'Name after thanks', examples: ['Danke, Eduard!', 'Thanks Mia,', 'Grazie Luca!'], re: THANKS },
+  { id: 'sign-off', group: 'detect', type: 'PERSON', file: S, definition: 'Name alone on the line after a sign-off', examples: ['Kind regards\nAnna Meier', 'Freundliche Grüsse\nPeter Muster'], re: SIGNOFF },
+  { id: 'mail-header', group: 'detect', type: 'PERSON', file: S, definition: 'Name in an e-mail header before <address>', examples: ['From: Steven Murphy <s@x.com>', 'An: Janine Hafner <j@y.ch>'], re: HEADER },
+  { id: 'name-field', group: 'detect', type: 'PERSON', file: S, definition: 'Name after a label such as Name:, Mieter:, Patient:, Client:, Kontakt: (DE/FR/IT/EN)', examples: ['Name: Zoey Bourcard', 'PATIENT: GLOVER JAZMIN', 'Mieter: Thomas Lorenz'], conditions: 'Every word capitalised or ALL CAPS', re: NAME_FIELD },
+  { id: 'inverted-name', group: 'detect', type: 'PERSON', file: S, definition: 'SURNAME, Firstname', examples: ['BOURCARD, Zoey', 'RIVIÈRE, Claude'], conditions: 'Not a floor ("3. OG") or a street', re: INVERTED },
+  { id: 'caps-holder', group: 'detect', type: 'PERSON', file: S, definition: 'Account holder in capitals, alone in a cell or line (ledgers)', examples: ['MOELLER, OLGA', 'LINAKER, S-L MISS'], conditions: 'Whole cell/line only; notes in capitals are skipped; holding/trust words make it an ORG', re: CAPS_INVERTED },
+  { id: 'ledger-holder', group: 'detect', type: 'PERSON', file: S, definition: 'Name after an account code in a ledger cell', examples: ['MOE001-D1 - MOELLER, OLGA', 'HEL001-D4 - HELEN BLYTH VAN NIEKERK'], re: ACCOUNT_LINE },
+  { id: 'holder-org', group: 'detect', type: 'ORG', file: S, definition: 'Words that make an account holder an organisation', examples: ['CLAASSEN PROPERTY HOLDINGS', 'Mabuza Family Trust'], re: HOLDER_ORG },
+  { id: 'initials', group: 'detect', type: 'PERSON', file: S, definition: 'Initials + surname', examples: ['M. Rossi', 'J.-P. Favre', 'A. B. Keller'], re: INITIALS },
+  { id: 'honorific', group: 'detect', type: 'PERSON', file: S, definition: 'Honorific + name', examples: ['Herrn Kowalczyk', 'Mme Rochat', 'avv. Pedrazzini', 'RA Dr. Meier'], re: HONORIFIC_NAME },
+  { id: 'address-block-name', group: 'detect', type: 'PERSON', file: S, definition: 'Name on the line after a salutation alone on its line (letter address block)', examples: ['Herrn\nJonas Albrecht-Werner'], re: ADDRESS_BLOCK_NAME },
+  { id: 'family', group: 'detect', type: 'PERSON', file: S, definition: 'Family name after Familie / famille / famiglia', examples: ['Familie Meier', 'famille Favre', 'Famiglia Bernasconi'], re: FAMILY },
+  { id: 'chat-speaker', group: 'detect', type: 'PERSON', file: S, definition: 'Chat speaker before (Support):', examples: ['[09:09] Odie (Support):', 'Sandra (Support):'], re: SPEAKER },
+  // organisations
+  ...many('org', 'detect', 'ORG', [
+    ['Institution word + name (clinic, practice, bank, insurer, school …)', ['Klinik Bethanien', 'Clinique La Colline', 'Praxis Dr. Huber'], ORG_RES[0]],
+    ['Name + institution word', ['Lindenhof Clinic', 'Helvetia Versicherungen', 'Zuger Kantonalbank'], ORG_RES[1]],
+    ['Company by Swiss/German/EU legal form (AG, GmbH, SA, Sàrl, KG, Stiftung …)', ['Favre Immobilier SA', 'Limmat Consulting GmbH', 'Brunner & Keller Treuhand AG'], ORG_RES[2]],
+    ['Company by South African/English legal form (CC, (Pty) Ltd, Attorneys, NPC, Trust, Inc.)', ['Blue Crane Painters CC', 'Sandstone Property Partners (Pty) Ltd', 'Smith Ndlovu Attorneys', 'Mabuza Family Trust'], ORG_RES[3]],
+    ['Company name right before its registration or VAT number', ['Blue Crane Painters · Reg 2014/130186/23', 'Ubuntu Glass & Aluminium · VAT 4135619404'], ORG_RES[4]],
+    ['Company name after represented by / c/o / on behalf of / trading as / managing agent', ['represented by Indlovu Rentals', 'c/o Indlovu Rentals (Pty) Ltd'], ORG_RES[5]],
+  ], 'At least 2 words; no generic word (see generic-org-words); not a public term; leading Dear/To/Re/Landlord … removed'),
+  { id: 'generic-org-words', group: 'exclude', type: 'ORG', file: S, definition: 'Generic words that make an organisation match a description, not a name', examples: [], words: [...GENERIC_ORG_WORDS] },
+  { id: 'org-lead-stop', group: 'exclude', type: 'ORG', file: S, definition: 'Leading words removed from a company match', examples: ['The ', 'Dear ', 'Landlord '], re: ORG_LEAD_STOP },
+  // addresses and buildings
+  { id: 'street-before-postcode', group: 'detect', type: 'ADDRESS', file: S, definition: 'Street without a known suffix, followed by a CH/DE/AT postcode', examples: ['Spalenberg 57, 4051 Basel', 'Im Lot 3\n8610 Uster', 'Via Nassa 5, 6900 Lugano'], re: STREET_BEFORE_POSTCODE },
+  ...many('building', 'detect', 'ADDRESS', [
+    ['Building name before Body Corporate / HOA / Homeowners Association / Sectional Title Scheme', ['The Willows Body Corporate', 'THE WILLOWS BODY CORPORATE', 'Disa Villas Homeowners Association'], BUILDING_RES[0]],
+    ['Building name after Sectional Title Scheme / scheme (known as) / complex / SS', ['Sectional Title Scheme The Willows', 'scheme known as Disa Villas', 'SS The Willows'], BUILDING_RES[1]],
+    ['Building name after Unit / Flat / Door / Section / Apartment + number', ['Unit 18, The Willows', 'Flat 3, Kudu Court'], BUILDING_RES[2]],
+    ['Name ending in a complex word (Villas, Gardens, Heights, Manor, Mews, Lodge, Estate …)', ['Disa Villas', 'Protea Gardens', 'Seaview Heights'], BUILDING_RES[3]],
+  ], 'First word not a description (see not-building)'),
+  { id: 'not-building', group: 'exclude', type: 'ADDRESS', file: S, definition: 'First words that make a complex word a description, not a building', examples: ['Real', 'Retirement', 'Industrial'], re: NOT_BUILDING },
+  // tables
+  ...COLUMN_TYPES.map(([re, type], i): RuleInfo => ({ id: `column-${type.toLowerCase().replace(/_/g, '-')}`, group: 'table', type, file: S, definition: `Header or key cell whose column/row holds ${type}`, examples: COLUMN_EXAMPLES[type] ?? [], conditions: 'Header cell must match exactly; cells need letters (ID: a digit), no @; empty markers and label cells skipped', re })),
+  { id: 'empty-cell', group: 'exclude', type: 'any', file: S, definition: 'Cell contents that mean "no value"', examples: ['Vacant', 'n/a', 'TBC', '-'], re: EMPTY_CELL },
+];

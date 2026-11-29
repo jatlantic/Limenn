@@ -3,7 +3,7 @@
 //  1. labelled fields ("Diagnose: …", "Current medication: …") and trigger phrases ("leidet an …", "because of my …")
 //  2. lexicon terms (conditions, medications), extended by a dose ("Sertralin 50 mg")
 //  3. German/English medical word endings (-itis, -karzinom, -syndrom, -störung …)
-import type { Entity } from './types';
+import type { Entity, RuleInfo } from './types';
 
 const CONDITIONS = [
   // en
@@ -18,6 +18,9 @@ const CONDITIONS = [
   'fibromyalgia', 'kidney failure', 'renal failure', 'pregnancy', 'miscarriage', 'infertility', 'concussion', 'torn ligament', 'fracture',
   'hypothyroidism', 'hyperthyroidism', 'sleep apnoea', 'sleep apnea', 'insomnia', 'tinnitus', 'glaucoma', 'cataract', 'antiretroviral therapy',
   'chemotherapy', 'radiotherapy', 'dialysis', 'psychotherapy', 'whiplash', 'sprained ankle', 'broken arm', 'broken leg', 'broken wrist', 'torn acl',
+  // stays in hospital, operations and disabilities (POPIA special personal information)
+  'hospital stay', 'hospitalisation', 'hospitalization', 'hospitalised', 'hospitalized', 'surgery', 'cancer treatment', 'wheelchair', 'wheelchair user',
+  'visually impaired', 'partially sighted', 'blind', 'hearing impaired', 'deaf', 'disability', 'disabled', 'mobility impairment', 'mentally ill',
   'allergy', 'peanut allergy', 'pollen allergy', 'lactose intolerance', 'gluten intolerance', 'covid', 'flu', 'pneumonia', 'bronchitis', 'appendicitis', 'shingles',
   // de
   'diabetes mellitus', 'diabetes typ 1', 'diabetes typ 2', 'bluthochdruck', 'asthma bronchiale', 'depression', 'depressive episode', 'depressive störung',
@@ -154,3 +157,14 @@ export const hasHealthTerm = (s: string) => {
   TERM_RE.lastIndex = 0;
   return TERM_RE.test(s);
 };
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+export const HEALTH_CATALOG: RuleInfo[] = [
+  { id: 'health-field', group: 'detect', type: 'HEALTH', file: 'health.ts', definition: `Value after one of ${FIELD_LABELS.length} labels (Diagnose, Diagnosis, Current medication, Allergies, Vorerkrankungen …)`, examples: ['Diagnose: Diskushernie L4/L5', 'Current medication: Sertraline 50 mg'], conditions: 'Up to the end of the line or sentence; at most 10 words', re: FIELD_RE },
+  { id: 'health-trigger', group: 'detect', type: 'HEALTH', file: 'health.ts', definition: `Condition after one of ${TRIGGERS.length} trigger phrases (suffers from, diagnosed with, leidet an, souffre de, allergic to …)`, examples: ['suffers from chronic migraine', 'leidet an einer Angststörung'], conditions: 'Cut at the next verb or conjunction', re: TRIGGER_RE },
+  { id: 'health-sick-note', group: 'detect', type: 'HEALTH', file: 'health.ts', definition: 'Condition in a sick-leave note in brackets', examples: ['(on sick leave, generalised anxiety disorder)', '(krankgeschrieben: Burnout)'], re: SICK_RE },
+  { id: 'health-terms', group: 'detect', type: 'HEALTH', file: 'health.ts', definition: `Lexicon: ${new Set(CONDITIONS).size} conditions, disabilities, hospital stays and ${new Set(MEDICATIONS).size} medications (DE/FR/IT/EN), medications with a dose`, examples: ['diabetes', 'Bandscheibenvorfall', 'wheelchair', 'hospital stay', 'Sertralin 50 mg'], re: TERM_RE },
+  { id: 'health-drug-dose', group: 'detect', type: 'HEALTH', file: 'health.ts', definition: 'Unknown drug name followed by a dose', examples: ['Quviviq 50 mg'], re: DRUG_DOSE },
+  { id: 'health-suffix', group: 'detect', type: 'HEALTH', file: 'health.ts', definition: 'Medical word endings (-itis, -karzinom, -syndrom, -störung, -insuffizienz, -fraktur, -pathie …)', examples: ['Tendinitis', 'Mammakarzinom', 'Belastungsstörung'], conditions: 'At least 7 letters; not an everyday word (Grundriss, Betriebsstörung, Akademie …)', re: SUFFIX_RE },
+];

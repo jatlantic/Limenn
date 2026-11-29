@@ -17,7 +17,7 @@ export interface ProtectOptions {
 const WORD = /[\p{L}\p{N}@._+\-'’/]/u;
 const EDGE = /^[.\-_'’/+]+|[.\-_'’/+]+$/g;
 /** A placeholder such as [PERSON-1] is already protected. */
-const PLACEHOLDER = /^\[?[A-Z]+(?:[-_][A-Z]+)*[-_]\d+(?:[-_](?:FIRST|SURNAME))?\]?$/;
+const PLACEHOLDER = /^\[?[A-Z]+(?:[-_][A-Z]+)*[-_]\d+(?:[-_](?:FIRST|SURNAME|SHORT))?\]?$/;
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 

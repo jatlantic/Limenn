@@ -16,9 +16,36 @@ export type EntityType =
   | 'URL'
   | 'POSTAL_CODE'
   | 'HEALTH'
+  /** Married, single, divorced, widowed … ("Marital status Single", "Zivilstand: ledig"). */
+  | 'MARITAL_STATUS'
+  /** Job or profession ("Position Teacher", "Beruf: Informatiker", "Der Mieter ist Lehrer"). */
+  | 'OCCUPATION'
   | 'FINANCIAL';
 
 export type Source = 'regex' | 'ner' | 'jev' | 'manual';
+
+/**
+ * A hand-written rule, as listed in the "Rules" sheet of the benchmark workbook (pii-data/bench/results/*.xlsx).
+ * Every module keeps the definitions next to its patterns; a test checks that each example matches its pattern.
+ */
+export interface RuleInfo {
+  id: string;
+  /** detect: finds values · table: column/key labels · join: grows or merges values · exclude: keeps text readable */
+  group: 'detect' | 'table' | 'join' | 'exclude';
+  /** Entity type produced (detect/table/join) or affected (exclude). */
+  type: string;
+  file: string;
+  definition: string;
+  /** Texts the pattern must match (checked by tests/rules-catalog.test.ts). */
+  examples: string[];
+  /** Extra checks on a match (checksums, context words, length limits). */
+  conditions?: string;
+  re?: RegExp;
+  /** For word lists that are not a single pattern. */
+  words?: readonly string[];
+  /** Extra check run on a match of `re` (e.g. a checksum), applied to the examples too. */
+  validate?: (m: string) => boolean;
+}
 
 export interface Entity {
   start: number;

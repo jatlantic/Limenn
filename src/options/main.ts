@@ -1,9 +1,11 @@
 import { customEntities, ENTITY_TYPES, guessType, looksLikeShape, makeRule, normalizeValue, parseRules, type ProtectedRule, sameRule, validateShape } from '../pii/custom';
 import { mergeEntities } from '../pii/merge';
+import { detectRegex } from '../pii/regex';
+import { buildInfo, FEEDBACK_KINDS, type FeedbackKind, feedbackIssueUrl, feedbackMailto, licenseMailto, OPEN_SECTION_KEY } from '../shared/contact';
 import type { EntityType, Settings } from '../pii/types';
 import { PROTECTED_KEY } from '../shared/jobs';
 import { logoSvg } from '../shared/logo';
-import { IS_FIREFOX } from '../shared/platform';
+import { IS_FIREFOX, IS_MAC_APP } from '../shared/platform';
 import { addProtected, loadProtected, loadSettings, removeProtected, saveProtected, saveSettings } from '../shared/storage';
 
 document.getElementById('logo')!.innerHTML = logoSvg(14);
@@ -154,4 +156,50 @@ renderPending();
 renderList();
 
 // About: the installed version and browser build, to quote when reporting a problem.
-el('about-version').textContent = `version ${chrome.runtime.getManifest().version} · ${IS_FIREFOX ? 'Firefox' : 'Chrome'} build`;
+el('about-version').textContent = `version ${chrome.runtime.getManifest().version} · ${IS_MAC_APP ? 'Mac app' : IS_FIREFOX ? 'Firefox' : 'Chrome'} build`;
+
+// License: commercial-license request by e-mail.
+el<HTMLAnchorElement>('lic-mail').href = licenseMailto();
+
+// Feedback: builds a pre-filled e-mail or GitHub issue; limenn itself sends nothing. The message is checked with the
+// rule-based detectors (on this page, nothing leaves it) so people notice before they paste a client's details.
+const WARN_TYPES = new Set<EntityType>(['PERSON', 'ADDRESS', 'EMAIL', 'PHONE', 'IBAN', 'CREDIT_CARD', 'NATIONAL_ID', 'ID_NUMBER', 'CASE_REF', 'HEALTH']);
+const fbKind = el<HTMLSelectElement>('fb-kind');
+const fbText = el<HTMLTextAreaElement>('fb-text');
+const fbInfo = el<HTMLInputElement>('fb-info');
+const fbMail = el<HTMLAnchorElement>('fb-mail');
+const fbIssue = el<HTMLAnchorElement>('fb-issue');
+for (const [k, label] of Object.entries(FEEDBACK_KINDS)) fbKind.add(new Option(label, k));
+el('fb-info-text').textContent = `(${buildInfo()})`;
+
+function renderFeedback() {
+  const kind = fbKind.value as FeedbackKind;
+  const text = fbText.value;
+  const empty = !text.trim();
+  for (const a of [fbMail, fbIssue]) a.setAttribute('aria-disabled', String(empty));
+  fbMail.href = empty ? '#' : feedbackMailto(kind, text, fbInfo.checked);
+  fbIssue.href = empty ? '#' : feedbackIssueUrl(kind, text, fbInfo.checked);
+  const found = [...new Set(detectRegex(text).filter((e) => WARN_TYPES.has(e.type)).map((e) => e.text))];
+  const warn = el('fb-warn');
+  warn.hidden = !found.length;
+  warn.textContent = found.length
+    ? `This looks like personal data: ${found.slice(0, 3).map((s) => `“${s}”`).join(', ')}${found.length > 3 ? ' …' : ''}. Please describe it instead of pasting it, especially in a public GitHub issue.`
+    : '';
+}
+for (const n of [fbKind, fbText, fbInfo]) n.addEventListener('input', renderFeedback);
+fbInfo.addEventListener('change', renderFeedback);
+renderFeedback();
+
+// Other pages (workspace "feedback" link) can ask for a section; the page may already be open (Mac app, open tab).
+async function openRequestedSection() {
+  const { [OPEN_SECTION_KEY]: section } = await chrome.storage.session.get(OPEN_SECTION_KEY);
+  if (section !== 'feedback' && section !== 'license') return;
+  await chrome.storage.session.remove(OPEN_SECTION_KEY);
+  el(section).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (section === 'feedback') fbText.focus({ preventScroll: true });
+}
+if (location.hash === '#feedback' || location.hash === '#license') el(location.hash.slice(1)).scrollIntoView({ block: 'start' });
+openRequestedSection();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && changes[OPEN_SECTION_KEY]?.newValue) openRequestedSection();
+});

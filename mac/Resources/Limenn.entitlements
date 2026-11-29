@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App Sandbox: limenn can only reach its own container, files the user picks, and the network. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Needed by WebKit to load the chat sites. limenn's own pages are blocked from the network separately. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Attaching documents, exporting the protected list, linking the document folder. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<!-- Keep access to the linked document folder across restarts. -->
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+</dict>
+</plist>

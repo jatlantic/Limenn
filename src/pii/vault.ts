@@ -23,7 +23,7 @@ const normalize = (type: EntityType, v: string) => {
  * messages as Markdown and underscores (_1_) would turn into italics and split the placeholder.
  * Also matches markdown-escaped \[PERSON-1\] and the older underscore form.
  */
-export const PLACEHOLDER_RE = /\\?\[([A-Z]+(?:[-_][A-Z]+)*[-_]\d+(?:[-_](?:FIRST|SURNAME))?)\\?\]/g;
+export const PLACEHOLDER_RE = /\\?\[([A-Z]+(?:[-_][A-Z]+)*[-_]\d+(?:[-_](?:FIRST|SURNAME|SHORT))?)\\?\]/g;
 export const placeholderId = (raw: string) => raw.replace(/_/g, '-');
 
 const NAME_LIKE: EntityType[] = ['PERSON', 'ORG', 'LOCATION'];
@@ -52,6 +52,7 @@ export class Vault {
     this.data.byKey[key] = ph;
     this.data.byPlaceholder[ph.slice(1, -1)] = { value, type };
     if (type === 'PERSON') this.registerNameParts(ph, value);
+    if (type === 'ORG') this.registerShortName(ph, value);
     return ph;
   }
 
@@ -92,6 +93,20 @@ export class Vault {
       this.data.byKey[key] = aph;
       this.data.byPlaceholder[aph.slice(1, -1)] = { value: part, type: 'PERSON' };
     }
+  }
+
+  /**
+   * "Indlovu Rentals CC" → also map "Indlovu Rentals" (the name without its legal form) to [ORG-1-SHORT], so later
+   * mentions without "CC" / "(Pty) Ltd" are recognised as the same company and restored exactly as written.
+   */
+  private registerShortName(ph: string, value: string) {
+    const short = value.trim().replace(/[ \t]+(?:\(Pty\)[ \t]Ltd\.?|Pty[ \t]Ltd\.?|\(Pty\)|\(RF\)[ \t]NPC|CC|NPC|Inc\.?|Incorporated|Ltd\.?|Limited|GmbH|AG|SA|Sàrl|LLC)$/i, '');
+    if (short === value.trim() || short.split(/\s+/).length < 2) return;
+    const key = `ORG:${normalize('ORG', short)}`;
+    if (this.data.byKey[key]) return;
+    const aph = `${ph.slice(0, -1)}-SHORT]`;
+    this.data.byKey[key] = aph;
+    this.data.byPlaceholder[aph.slice(1, -1)] = { value: short, type: 'ORG' };
   }
 
   /** [placeholder id, entry] pairs, longest value first. */

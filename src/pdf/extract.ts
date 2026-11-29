@@ -3,6 +3,11 @@ export type OcrPage = (page: any, onProgress?: (frac: number) => void) => Promis
 
 /** Pages with fewer visible characters than this are treated as scanned and sent to OCR (when available). */
 const MIN_PAGE_CHARS = 30;
+/**
+ * Pages requested ahead of the one being read, so the pdf.js worker parses the next pages while this thread joins
+ * text (or waits for OCR). Bounded, so memory stays O(window), not O(pages).
+ */
+const READ_AHEAD = 4;
 
 /**
  * Extract plain text from a PDF with pdf.js, one line per text row, pages separated by a marker.
@@ -18,38 +23,53 @@ export async function extractPdfText(
     isEvalSupported: false,
     verbosity: 0,
   });
-  const doc = await task.promise;
-  const parts: string[] = [];
-  let ocrPages = 0;
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    let line = '';
-    const lines: string[] = [];
-    for (const item of content.items as { str: string; hasEOL?: boolean }[]) {
-      line += item.str;
-      if (item.hasEOL) {
-        lines.push(line);
-        line = '';
+  try {
+    const doc = await task.promise;
+    const parts: string[] = [];
+    let ocrPages = 0;
+    const load = (i: number) => {
+      const p = doc.getPage(i).then(async (page: any) => ({ page, content: await page.getTextContent() }));
+      p.catch(() => {}); // a failure is reported when that page is awaited, not as an unhandled rejection
+      return p;
+    };
+    const ahead = new Map<number, Promise<{ page: any; content: any }>>();
+    let requested = 0;
+    for (let i = 1; i <= doc.numPages; i++) {
+      while (requested < Math.min(doc.numPages, i + READ_AHEAD)) {
+        requested++;
+        ahead.set(requested, load(requested));
       }
-    }
-    if (line) lines.push(line);
-    let body = lines.join('\n').replace(/[ \t]+\n/g, '\n');
-    if (body.replace(/\s/g, '').length < MIN_PAGE_CHARS && opts.ocrPage) {
-      opts.onProgress?.((i - 1) / doc.numPages, `reading page ${i}/${doc.numPages} (OCR)`);
-      const ocr = await opts.ocrPage(page, (f) => opts.onProgress?.((i - 1 + f) / doc.numPages, `reading page ${i}/${doc.numPages} (OCR)`));
-      if (ocr.replace(/\s/g, '').length > body.replace(/\s/g, '').length) {
-        body = ocr;
-        ocrPages++;
+      const { page, content } = await ahead.get(i)!;
+      ahead.delete(i);
+      let line = '';
+      const lines: string[] = [];
+      for (const item of content.items as { str: string; hasEOL?: boolean }[]) {
+        line += item.str;
+        if (item.hasEOL) {
+          lines.push(line);
+          line = '';
+        }
       }
+      if (line) lines.push(line);
+      let body = lines.join('\n').replace(/[ \t]+\n/g, '\n');
+      if (body.replace(/\s/g, '').length < MIN_PAGE_CHARS && opts.ocrPage) {
+        opts.onProgress?.((i - 1) / doc.numPages, `reading page ${i}/${doc.numPages} (OCR)`);
+        const ocr = await opts.ocrPage(page, (f) => opts.onProgress?.((i - 1 + f) / doc.numPages, `reading page ${i}/${doc.numPages} (OCR)`));
+        if (ocr.replace(/\s/g, '').length > body.replace(/\s/g, '').length) {
+          body = ocr;
+          ocrPages++;
+        }
+      }
+      parts.push(`--- Page ${i} ---\n` + body);
+      page.cleanup?.();
+      opts.onProgress?.(i / doc.numPages, `reading page ${i}/${doc.numPages}`);
     }
-    parts.push(`--- Page ${i} ---\n` + body);
-    page.cleanup?.();
-    opts.onProgress?.(i / doc.numPages, `reading page ${i}/${doc.numPages}`);
+    const text = parts.join('\n\n');
+    const empty = text.replace(/--- Page \d+ ---/g, '').trim().length < 20;
+    const pages = doc.numPages;
+    return { text, pages, empty, ocrPages };
+  } finally {
+    // Frees the worker's copy of the document, also when a page fails.
+    await task.destroy();
   }
-  const text = parts.join('\n\n');
-  const empty = text.replace(/--- Page \d+ ---/g, '').trim().length < 20;
-  const pages = doc.numPages;
-  await task.destroy();
-  return { text, pages, empty, ocrPages };
 }

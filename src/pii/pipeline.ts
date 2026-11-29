@@ -2,7 +2,7 @@ import { findCandidates } from './candidates';
 import { joinAddressParts, joinNameParts, mergeEntities } from './merge';
 import { detectNer, type TokenClassifier } from './ner';
 import { detectRegex } from './regex';
-import type { Classifier, ClassifierResult, Entity, Settings } from './types';
+import type { Classifier, ClassifierResult, Entity, EntityType, RuleInfo, Settings } from './types';
 import { combineModels, DEFAULT_ENSEMBLE } from './ensemble';
 import { passesLowercaseNameGate, passesProperNounGate, retypeByShape } from './filters';
 import { detectKnown, type KnownValue } from './gazetteer';
@@ -33,6 +33,13 @@ export function titleCaseCapsRuns(text: string): string {
  */
 export const LOWERCASE_PASS_MAX = 4000;
 export const capitalizeLowercaseWords = (text: string) => text.replace(/(?<![\p{L}\p{N}])\p{Ll}[\p{Ll}'’]+/gu, (w) => w[0].toUpperCase() + w.slice(1));
+
+// A date names a day, month or year. Durations and deadlines ("14-day deadline", "30 days", "3 Monate", "dans 10
+// jours") are not dates; the span model sometimes labels them DATE, and masking them confuses the AI.
+const DURATION = /^(?:within |in |after |for |innert |binnen |dans |entro )?\d+[ -]?(?:day|days|week|weeks|month|months|year|years|hour|hours|working days?|business days?|Tag|Tage|Tagen|Werktage?n?|Woche|Wochen|Monat|Monate|Monaten|Jahr|Jahre|Jahren|jours?|semaines?|mois|ans?|années?|giorni|settimane|mesi|anni)\b/i;
+const MONTH_WORD = /\b(?:jan|feb|m[aä]r|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|janv|févr|avr|juil|déc|gen|giu|lug|ott|dic|janvier|février|mars|avril|juin|juillet|août|septembre|octobre|novembre|décembre|gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|dicembre)[a-zäéû]*\.?(?![\p{L}])/iu;
+export const isDateLike = (s: string) =>
+  !DURATION.test(s.trim()) && (/(?:19|20)\d{2}/.test(s) || /\d{1,2}[./-]\d{1,2}/.test(s) || (MONTH_WORD.test(s) && /\d/.test(s)) || /^(?:yesterday|today|tomorrow|gestern|heute|morgen|hier|demain|ieri|oggi|domani)$/i.test(s.trim()));
 
 /** A model (NER/Jev) hit that is a product, platform or public institution, not personal data. */
 const isPublic = (e: Entity) => (e.source === 'ner' || e.source === 'jev') && (isPublicTerm(e.text) || isProductLike(e.text));
@@ -65,6 +72,56 @@ export interface RedactOptions {
   allow?: Set<string>;
   /** Extra spans the user marked manually. */
   manual?: Entity[];
+  /**
+   * Detector types left in the text (the user's own marks still apply). Spreadsheets keep their dates, because
+   * posting dates and billing periods are what an analysis needs (see keepTypesFor).
+   */
+  keepTypes?: EntityType[];
+  /**
+   * Tab-separated spreadsheet text: the token model reads each distinct text cell once (ledgers repeat the same
+   * descriptions hundreds of times), and its hits are then found everywhere in the sheet.
+   */
+  tabular?: boolean;
+}
+
+/** Distinct cells with words in them, one per line: what the token model needs to see of a spreadsheet. */
+export function distinctCells(text: string): string {
+  // Cells that differ only in numbers ("Water (2026-03-31 to 2026-04-30) - Usage: 2.8") are read once.
+  const seen = new Map<string, string>();
+  for (const cell of text.split(/[\t\n]/)) {
+    const c = cell.trim();
+    if (c.length < 2 || !/\p{L}{2}/u.test(c) || /^--- Sheet /.test(c)) continue;
+    const key = c.replace(/\d+/g, '0');
+    if (!seen.has(key)) seen.set(key, c);
+  }
+  return [...seen.values()].join('\n');
+}
+
+/** Hits found in the distinct-cell text, placed at every occurrence in the full text. */
+function spreadHits(hits: Entity[], text: string): Entity[] {
+  const out: Entity[] = [];
+  const done = new Set<string>();
+  for (const h of hits) {
+    const key = `${h.type}:${h.text}`;
+    if (done.has(key) || h.text.trim().length < 2) continue;
+    done.add(key);
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(h.text)}(?![\\p{L}\\p{N}])`, 'gu');
+    for (const m of text.matchAll(re)) out.push({ ...h, start: m.index!, end: m.index! + m[0].length, text: m[0] });
+  }
+  return out;
+}
+
+export function isSpreadsheet(name: string) {
+  return SPREADSHEET.test(name);
+}
+
+const SPREADSHEET = /\.(?:xlsx|xlsm|xls|ods|csv|tsv)$/i;
+/** Birth dates and similar personal dates in a sheet: then its dates stay protected. */
+const PERSONAL_DATE_WORDS = /\b(?:birth|born|DOB|d\.o\.b|Geburt|geboren|naissance|né[e]? le|nascita|nato|nata|death|died|Tod|décès)/i;
+
+/** Types a document keeps unredacted: dates in spreadsheets, unless the sheet has birth dates or the like. */
+export function keepTypesFor(name: string, text: string): EntityType[] | undefined {
+  return SPREADSHEET.test(name) && !PERSONAL_DATE_WORDS.test(text) ? ['DATE'] : undefined;
 }
 
 export type Stage = 'regex' | 'ner' | 'jev';
@@ -103,31 +160,62 @@ const HONORIFIC_BEFORE = /(?:Herrn?|Frau|Fr\.|Hr\.|Dr\.|Prof\.|Mr\.?|Mrs\.?|Ms\.
 // Articles / prepositions in front of a capitalised word mean it is used as a noun ("dem Wolf", "im Winter", "le Blanc").
 const ARTICLE_BEFORE = /(?:^|[\s(])(?:der|die|das|dem|den|des|ein|eine|einem|einen|einer|im|am|vom|zum|zur|beim|ins|the|a|an|of|in|on|le|la|les|du|des|un|une|au|aux|il|lo|gli|del|della|nel|nella|al)\s$/i;
 
-/** Find further occurrences of values already in the vault (e.g. a name detected once, repeated later). */
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const isWordChar = (c: string | undefined) => c !== undefined && c > ' ' && WORD_CHAR.test(c);
+
+/**
+ * Find further occurrences of values already in the vault (e.g. a name detected once, repeated later).
+ * One left-to-right pass. Known values are grouped by their first two characters and length, and looked up in a hash
+ * map: each text position costs one lookup per distinct length (a few dozen at most), not one comparison per known
+ * value — O(text × lengths) instead of O(text × values), which matters for registers with thousands of numbers.
+ */
 function propagate(text: string, vault: Vault, current: Entity[]): Entity[] {
-  const out: Entity[] = [];
+  type Known = { value: string; type: Entity['type']; alias: boolean };
+  type Bucket = { lengths: number[]; exact: Map<string, Known>; folded: Map<string, Known> };
+  const index = new Map<string, Bucket>();
   for (const [id, { value, type }] of vault.knownEntries()) {
     if (value.length < 3) continue;
-    const alias = /-(?:FIRST|SURNAME)$/.test(id);
-    // Names/orgs also match in other casing ("steven murphy" ↔ "Steven Murphy", alias "eduard" ↔ "Eduard").
-    // Common-word aliases are protected by AMBIGUOUS_PARTS / ARTICLE_BEFORE below.
-    const ci = (type === 'PERSON' || type === 'ORG') && value.length >= 4;
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(value)}(?![\\p{L}\\p{N}])`, ci ? 'giu' : 'gu');
-    for (const m of text.matchAll(re)) {
-      const start = m.index!;
-      const end = start + m[0].length;
-      if (current.some((e) => e.start <= start && end <= e.end)) continue; // already covered
-      // Known values override NER fragments, but never regex/manual hits.
-      if (current.some((e) => e.source !== 'ner' && e.source !== 'jev' && start < e.end && e.start < end)) continue;
-      if (out.some((e) => start < e.end && e.start < end)) continue;
-      if (alias) {
-        const before = text.slice(Math.max(0, start - 12), start);
-        const afterHonorific = HONORIFIC_BEFORE.test(before);
-        if (!afterHonorific) {
-          if (AMBIGUOUS_PARTS.has(value.toLowerCase()) || ARTICLE_BEFORE.test(before)) continue;
-        }
+    // Names, organisations and addresses also match in other casing ("steven murphy" ↔ "Steven Murphy",
+    // "THE WILLOWS" ↔ "The Willows"). Common-word first/last-name aliases are protected below.
+    const ci = (type === 'PERSON' || type === 'ORG' || type === 'ADDRESS') && value.length >= 4;
+    const k: Known = { value, type, alias: /-(?:FIRST|SURNAME)$/.test(id) };
+    const key = value.slice(0, 2).toLowerCase();
+    let b = index.get(key);
+    if (!b) index.set(key, (b = { lengths: [], exact: new Map(), folded: new Map() }));
+    if (!b.lengths.includes(value.length)) b.lengths.push(value.length);
+    if (!b.exact.has(value)) b.exact.set(value, k); // knownEntries is longest first: the first entry wins
+    if (ci && !b.folded.has(value.toLowerCase())) b.folded.set(value.toLowerCase(), k);
+  }
+  if (!index.size) return [];
+  for (const b of index.values()) b.lengths.sort((x, y) => y - x); // longest match first
+  const sorted = [...current].sort((x, y) => x.start - y.start);
+  const out: Entity[] = [];
+  let p = 0;
+  for (let start = 0; start < text.length - 2; start++) {
+    if (isWordChar(text[start - 1])) continue;
+    const b = index.get(text.slice(start, start + 2).toLowerCase());
+    if (!b) continue;
+    for (const len of b.lengths) {
+      const end = start + len;
+      if (end > text.length || isWordChar(text[end])) continue;
+      const seg = text.slice(start, end);
+      const k = b.exact.get(seg) ?? b.folded.get(seg.toLowerCase());
+      if (!k) continue;
+      while (p < sorted.length && sorted[p].end <= start) p++;
+      let blocked = false;
+      for (let q = p; q < sorted.length && sorted[q].start < end; q++) {
+        const e = sorted[q];
+        // Already covered, or a regex/manual hit there: known values only override NER fragments.
+        if ((e.start <= start && end <= e.end) || (e.source !== 'ner' && e.source !== 'jev')) blocked = true;
       }
-      out.push({ start, end, text: m[0], type, source: 'regex', score: 1 });
+      if (blocked) continue;
+      if (k.alias) {
+        const before = text.slice(Math.max(0, start - 12), start);
+        if (!HONORIFIC_BEFORE.test(before) && (AMBIGUOUS_PARTS.has(k.value.toLowerCase()) || ARTICLE_BEFORE.test(before))) continue;
+      }
+      out.push({ start, end, text: seg, type: k.type, source: 'regex', score: 1 });
+      start = end - 1; // continue after this match
+      break;
     }
   }
   return out;
@@ -149,7 +237,8 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
   const { settings } = opts;
   const allow = new Set([...(opts.allow ?? []), ...settings.allowList].map(allowKey));
   const warnings: string[] = [];
-  const notAllowed = (e: Entity) => !allow.has(allowKey(e.text));
+  const keep = new Set(opts.keepTypes ?? []);
+  const notAllowed = (e: Entity) => !allow.has(allowKey(e.text)) && (e.source === 'manual' || !keep.has(e.type));
 
   const emit = opts.onEvent ?? (() => {});
   let t = performance.now();
@@ -163,15 +252,23 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
   let nerLow: Entity[] = [];
   // Model hits pass the allow list, the public-term filter and the proper-noun gate (roles, pronouns…).
   // An amount needs a number: "monthly salary" or "the settlement" on their own say nothing about anyone's money.
-  const keepModelHit = (e: Entity) => notAllowed(e) && !isPublic(e) && passesProperNounGate(e, text) && (e.type !== 'FINANCIAL' || (settings.financialPolicy !== 'none' && /\d/.test(e.text)));
+  // Numbers need a digit: the span model sometimes labels the words "customer account" as an account number.
+  const NUMBER_TYPES = ['ID_NUMBER', 'IBAN', 'CREDIT_CARD', 'PHONE', 'NATIONAL_ID', 'POSTAL_CODE', 'CASE_REF', 'IP'];
+  const keepModelHit = (e: Entity) =>
+    notAllowed(e) && !isPublic(e) && passesProperNounGate(e, text) && (e.type !== 'DATE' || isDateLike(e.text)) && (e.type !== 'FINANCIAL' || (settings.financialPolicy !== 'none' && /\d/.test(e.text))) && (!NUMBER_TYPES.includes(e.type) || /\d/.test(e.text));
   const ens = { ...DEFAULT_ENSEMBLE, tokenHigh: settings.nerThreshold, ...settings.ensemble };
   const useToken = settings.enableNer && !!opts.ner;
   if (useToken || opts.spanNer) {
     t = performance.now();
     emit({ stage: 'ner', status: 'start' });
-    const tokenHits = useToken
-      ? (await detectNer(titleCaseCapsRuns(text), opts.ner!)).map((e) => retypeByShape(trimEntity(text, { ...e, text: text.slice(e.start, e.end) }))).filter(keepModelHit)
-      : [];
+    let tokenHits: Entity[] = [];
+    if (useToken && opts.tabular) {
+      const cells = distinctCells(text);
+      const raw = (await detectNer(titleCaseCapsRuns(cells), opts.ner!)).map((e) => trimEntity(cells, { ...e, text: cells.slice(e.start, e.end) }));
+      tokenHits = spreadHits(raw, text).map(retypeByShape).filter(keepModelHit);
+    } else if (useToken) {
+      tokenHits = (await detectNer(titleCaseCapsRuns(text), opts.ner!)).map((e) => retypeByShape(trimEntity(text, { ...e, text: text.slice(e.start, e.end) }))).filter(keepModelHit);
+    }
     if (useToken && text.length <= LOWERCASE_PASS_MAX && /(?<![\p{L}\p{N}])\p{Ll}{2,}/u.test(text)) {
       const lower = (await detectNer(capitalizeLowercaseWords(text), opts.ner!))
         .map((e) => trimEntity(text, { ...e, text: text.slice(e.start, e.end) }))
@@ -231,6 +328,8 @@ export interface ApplyOptions {
   allow?: Iterable<string>;
   /** Spans the user marked manually; they win over cached detections. */
   manual?: Entity[];
+  /** Types not redacted here, also not by propagating known values (see RedactOptions.keepTypes). */
+  keepTypes?: EntityType[];
 }
 
 /**
@@ -244,7 +343,8 @@ export function applyEntities(text: string, detected: Entity[], vault: Vault, op
 
   // Register placeholders, then catch repeated occurrences of known values.
   for (const e of merged) vault.placeholderFor(e.type, e.text);
-  const propagated = propagate(text, vault, merged).filter(notAllowed);
+  const keep = new Set(opts.keepTypes ?? []);
+  const propagated = propagate(text, vault, merged).filter((e) => notAllowed(e) && !keep.has(e.type));
   // mergeEntities ranks regex (= known value) above ner/jev, so overlapping fragments get replaced.
   merged = mergeEntities([...merged, ...propagated]);
 
@@ -277,10 +377,23 @@ export function statsOf(entities: RedactResult['entities'], propagated: number, 
 export async function redact(text: string, opts: RedactOptions): Promise<RedactResult> {
   const d = await detect(text, opts);
   const allow = [...(opts.allow ?? []), ...opts.settings.allowList];
-  const { clean, entities, propagated } = applyEntities(text, d.entities, opts.vault, { allow });
+  const { clean, entities, propagated } = applyEntities(text, d.entities, opts.vault, { allow, keepTypes: opts.keepTypes });
   return { clean, entities, stats: statsOf(entities, propagated, d.candidates, d.jev?.costUsd ?? 0), jev: d.jev, warnings: d.warnings };
 }
 
 export const PREAMBLE =
   'Note: personal data in this message and its attachments was replaced by placeholders in square brackets, like [PERSON-#] or [EMAIL-#]. ' +
-  'Treat each placeholder as the real value, and when you refer to it, repeat the placeholder exactly (including the square brackets). Do not invent real values.';
+  'Treat each placeholder as the real value, and when you refer to it, repeat the placeholder exactly (including the square brackets). Do not invent real values. ' +
+  'This also applies inside any file you create (Word, Excel, PowerPoint, and file names): write each placeholder exactly and in one piece; they are filled in on my device.';
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+const P = 'pipeline.ts';
+export const PIPELINE_CATALOG: RuleInfo[] = [
+  { id: 'duration-not-date', group: 'exclude', type: 'DATE', file: P, definition: 'Durations and deadlines are not dates: a model DATE hit that is a duration is dropped', examples: ['14-day deadline', '30 days', '3 Monate', 'within 7 days', '10 jours'], re: DURATION },
+  { id: 'date-month-word', group: 'exclude', type: 'DATE', file: P, definition: 'A model DATE hit must contain a year, a day/month number pair, or a month name with a number', examples: ['March', 'Januar', 'août'], re: MONTH_WORD },
+  { id: 'personal-date-words', group: 'exclude', type: 'DATE', file: P, definition: 'Spreadsheets keep dates readable unless the sheet has birth or death dates', examples: ['Date of birth', 'geboren', 'né le'], re: PERSONAL_DATE_WORDS },
+  { id: 'ambiguous-name-parts', group: 'exclude', type: 'PERSON', file: P, definition: 'First names or surnames that are everyday words are only repeated right after an honorific', examples: [], words: [...AMBIGUOUS_PARTS] },
+  { id: 'honorific-before', group: 'exclude', type: 'PERSON', file: P, definition: 'Honorifics that make an ambiguous name part a name again', examples: ['Herr ', 'Mrs ', 'Madame '], re: HONORIFIC_BEFORE },
+  { id: 'article-before', group: 'exclude', type: 'PERSON', file: P, definition: 'An article in front of a capitalised word makes it a noun, not a name', examples: ['dem ', 'the ', 'le '], re: ARTICLE_BEFORE },
+];

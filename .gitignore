@@ -4,6 +4,9 @@ dist/
 dist-firefox/
 dist-*-lite/
 dist-lite/
+dist-mac/
+mac/.build/
+mac/.swiftpm/
 release/
 *.zip
 
@@ -26,3 +29,6 @@ limenn-prepared/
 
 # Local test protocol (not exported)
 testing/
+
+# PII datasets and benchmark tooling: local only, never commit
+pii-data/

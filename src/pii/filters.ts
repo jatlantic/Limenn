@@ -10,6 +10,7 @@ const LEAD = /^(?:the|a|an|this|that|these|those|its|his|her|their|our|your|my|f
 const ROLES = new Set(
   (
     // en
+    'person persons people resident residents owner owners occupier occupiers occupant occupants tenant tenants landlord visitor visitors guest guests trustee trustees caretaker scheme proxy ' +
     'applicant applicants petitioner respondent respondents plaintiff plaintiffs defendant defendants claimant claimants appellant appellants accused ' +
     'victim victims witness witnesses complainant government court commission chamber grand chamber registrar registry judge judges justice prosecutor ' +
     'public prosecutor investigating judge police officer officers authorities authority state ministry minister secretary secretary of state board ' +
@@ -81,6 +82,11 @@ function lineAround(text: string, start: number) {
   return text.slice(ls, start);
 }
 
+/** Words that make an ALL-CAPS run a phrase, not a name ("A" is not an initial when it follows a verb). */
+const CAPS_PHRASE_WORDS = new Set(
+  'a an the of to for with will be is are was were not no has have had nominated attending attend reminder meeting payment invoice balance late sold estate'.split(' '),
+);
+
 /**
  * Keep a model detection? Applies to PERSON / ORG / LOCATION from models only.
  * - roles, pronouns and generic institutions are dropped
@@ -90,6 +96,9 @@ export function passesProperNounGate(e: Entity, text: string): boolean {
   if (e.source !== 'ner' && e.source !== 'jev') return true;
   if (e.type !== 'PERSON' && e.type !== 'ORG' && e.type !== 'LOCATION') return true;
   if (isRoleOrPronoun(e.text)) return false;
+  // ALL-CAPS phrases are title-cased for the model, which then reads "NOMINATED A PROXY" or "WILL BE ATTENDING" as a
+  // name. Names don't contain articles or such verbs.
+  if (e.type === 'PERSON' && e.text === e.text.toUpperCase() && /\s/.test(e.text.trim()) && e.text.split(/\s+/).some((w) => CAPS_PHRASE_WORDS.has(w.toLowerCase()))) return false;
   const first = norm(e.text)[0] ?? '';
   if (first && first === first.toLowerCase() && first !== first.toUpperCase()) {
     const before = lineAround(text, e.start);
@@ -136,3 +145,13 @@ export function retypeByShape(e: Entity): Entity {
   if (e.type !== 'PERSON' && e.type !== 'ORG') return e;
   return STREET_SHAPE.test(e.text) ? { ...e, type: 'ADDRESS' } : e;
 }
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+const F = 'filters.ts';
+export const FILTERS_CATALOG: import('./types').RuleInfo[] = [
+  { id: 'roles', group: 'exclude', type: 'PERSON/ORG', file: F, definition: 'Roles are not names: model hits that are only a role (applicant, tenant, Beschwerdeführerin, locataire …) are dropped', examples: [], words: [...ROLES] },
+  { id: 'role-lead', group: 'exclude', type: 'PERSON/ORG', file: F, definition: 'Determiners and ordinals in front of a role ("the second applicant")', examples: ['the ', 'die ', 'second '], re: LEAD },
+  { id: 'pronouns', group: 'exclude', type: 'PERSON', file: F, definition: 'Pronouns are not names', examples: [], words: [...PRONOUNS] },
+  { id: 'street-shape', group: 'exclude', type: 'PERSON/ORG', file: F, definition: 'A model name hit shaped like a street, floor or 5-digit postcode is retyped as an address', examples: ['Marktstr. ', '3. OG', '47798'], re: STREET_SHAPE },
+];

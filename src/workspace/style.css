@@ -112,3 +112,5 @@ body { transition: padding-right 0.18s ease; }
 .review details summary { cursor: pointer; color: var(--accent); margin-top: 6px; }
 .review pre.clean { margin-top: 6px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
 .review-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ws-fine a { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
+.ws-fine a:hover { color: var(--accent); }

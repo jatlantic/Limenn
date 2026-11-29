@@ -43,6 +43,19 @@
       .pr-try-out mark { background: var(--amber-bg); color: var(--manual); }
       .pr-io { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       @media (max-width: 560px) { .pr-add { grid-template-columns: 1fr; } }
+      .license { border-color: var(--line-strong); }
+      .lic-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .lic-grid > div { border-top: 1px solid var(--line); padding-top: 8px; }
+      .lic-k { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 4px; }
+      .lic-k.ok { color: var(--accent); } .lic-k.no { color: var(--red); }
+      @media (max-width: 560px) { .lic-grid { grid-template-columns: 1fr; } }
+      .fb select, .fb textarea { font: inherit; border: 1px solid var(--line-strong); padding: 6px 8px; background: var(--card); color: var(--ink); width: 100%; box-sizing: border-box; }
+      .fb textarea:focus, .fb select:focus { outline: none; border-color: var(--accent); }
+      .fb .actions { flex-wrap: wrap; }
+      .fb a.btn { text-decoration: none; }
+      .fb a.btn[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+      .fb-warn { margin: 0; font-size: 12.5px; color: var(--manual); background: var(--amber-bg); padding: 6px 8px; }
+      #fb-info-text { font-weight: 400; }
     </style>
   </head>
   <body>
@@ -110,7 +123,35 @@
       <div class="sec-head"><h2 id="about-h">About</h2><span class="eyebrow mono" id="about-version"></span></div>
       <p class="help">limenn removes personal data from what you send to ChatGPT, Claude and Grok, on this computer, and puts it back into the answers. <a href="https://limenn.io" target="_blank" rel="noopener">limenn.io</a> · <a href="https://github.com/jatlantic/Limenn/releases" target="_blank" rel="noopener">Releases &amp; changes</a></p>
     </section>
-    <p class="help" style="margin-top:28px">limenn reduces, but cannot guarantee to remove, all personal data. It is not legal advice and not affiliated with OpenAI, Anthropic or xAI. Free for noncommercial use. <a href="https://github.com/jatlantic/Limenn/blob/main/DISCLAIMER.md" target="_blank" rel="noopener">Disclaimer</a> · <a href="https://github.com/jatlantic/Limenn/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/jatlantic/Limenn/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Licenses</a></p>
+
+    <section class="card license" id="license" aria-labelledby="lic-h" style="margin-top:14px">
+      <div class="sec-head"><h2 id="lic-h">License: noncommercial use only</h2><span class="eyebrow mono">PolyForm Noncommercial 1.0.0</span></div>
+      <div class="lic-grid">
+        <div><p class="lic-k ok">free</p><p class="help">Personal use, study and hobby projects, research, education, non-profits, and public institutions.</p></div>
+        <div><p class="lic-k no">needs a license</p><p class="help">Any use at or for a business: companies, law and medical practices, freelance and client work, also on a trial basis.</p></div>
+      </div>
+      <p class="help">Using limenn commercially without a license is not permitted. <a id="lic-mail" href="#" target="_blank" rel="noopener">Ask for a commercial license</a> · <a href="https://github.com/jatlantic/Limenn/blob/main/LICENSE" target="_blank" rel="noopener">full license text</a></p>
+    </section>
+
+    <section class="card fb" id="feedback" aria-labelledby="fb-h" style="margin-top:14px">
+      <div class="sec-head"><h2 id="fb-h">Feedback</h2><span class="eyebrow">you decide what is sent</span></div>
+      <p class="help">limenn doesn't send anything itself. Your message opens in your own mail app or on GitHub, and you send it from there.</p>
+      <div class="field">
+        <label for="fb-kind">What is it about?</label>
+        <select id="fb-kind"></select>
+      </div>
+      <div class="field">
+        <label for="fb-text">Your message</label>
+        <textarea id="fb-text" rows="5" maxlength="1500" placeholder="What happened, what you expected, or what you'd like. Please don't paste real personal data: describe it instead (e.g. &quot;a Swiss AHV number was not replaced&quot;)."></textarea>
+        <p id="fb-warn" class="fb-warn" role="status" hidden></p>
+      </div>
+      <label class="check"><input type="checkbox" id="fb-info" checked /> Include app version and platform <span class="help mono" id="fb-info-text"></span></label>
+      <div class="actions">
+        <a id="fb-mail" class="btn primary sm" href="#" target="_blank" rel="noopener" aria-disabled="true">send by e-mail (private)</a>
+        <a id="fb-issue" class="btn sm" href="#" target="_blank" rel="noopener" aria-disabled="true">open a GitHub issue (public)</a>
+      </div>
+    </section>
+    <p class="help" style="margin-top:28px">limenn reduces, but cannot guarantee to remove, all personal data. It is not legal advice and not affiliated with OpenAI, Anthropic or xAI. Free for noncommercial use only; commercial use needs a license. <a href="https://github.com/jatlantic/Limenn/blob/main/DISCLAIMER.md" target="_blank" rel="noopener">Disclaimer</a> · <a href="https://github.com/jatlantic/Limenn/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/jatlantic/Limenn/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Licenses</a></p>
     <script type="module" src="/src/options/main.ts"></script>
   </body>
 </html>

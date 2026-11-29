@@ -5,7 +5,8 @@ import { customEntities, wordsRules } from '../pii/custom';
 import type { PreparedDoc } from '../docvault/types';
 import { mergeEntities } from '../pii/merge';
 import type { EntityType } from '../pii/types';
-import { HAS_FOLDER_PICKER } from '../shared/platform';
+import { HAS_FOLDER_PICKER, IS_MAC_APP } from '../shared/platform';
+import { macFolder } from '../host/mac';
 import { DOCVAULT_KEY, type DocVaultState, emptyDocVault } from '../shared/jobs';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -42,8 +43,8 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
     $('dv-progress-label').textContent = p ? `${p.path.split('/').pop()} · ${p.label ?? 'preparing'}` : 'looking for new documents…';
     $('dv-progress-pct').textContent = p ? `${pct}%${p.total > 1 ? ` · ${Math.min(p.done + 1, p.total)}/${p.total}` : ''}` : '';
     $('dv-prepared-note').hidden = !linked || state.access !== 'readwrite';
-    const warn = state.status === 'needs-permission' ? 'Prepared documents can still be sent. To pick up new or changed files, Chrome needs your permission again: click anywhere in this panel.' : state.status === 'error' ? `Vault error: ${state.error ?? 'unknown'}` : '';
-    if (state.status === 'needs-permission') askOnNextClick();
+    const warn = state.status === 'needs-permission' ? (IS_MAC_APP ? 'limenn lost access to the vault folder (was it moved or renamed?). Click “Re-authorize folder” and choose it again.' : 'Prepared documents can still be sent. To pick up new or changed files, Chrome needs your permission again: click anywhere in this panel.') : state.status === 'error' ? `Vault error: ${state.error ?? 'unknown'}` : '';
+    if (state.status === 'needs-permission' && !IS_MAC_APP) askOnNextClick();
     $('dv-warn').hidden = !warn;
     $('dv-warn').textContent = warn;
     $('dv-list').innerHTML = state.docs
@@ -104,6 +105,17 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
   }
 
   $('dv-link').addEventListener('click', async () => {
+    if (IS_MAC_APP) {
+      // The native folder picker; access is kept across restarts through a security-scoped bookmark.
+      try {
+        const picked = await macFolder.pick();
+        if (!picked?.folder || !picked.access) return;
+        await send({ type: 'limenn:vault:linked', folder: picked.folder, access: picked.access, keepDocs: state.status === 'needs-permission' && picked.folder === state.folder });
+      } catch (e) {
+        toast((e as Error).message, true);
+      }
+      return;
+    }
     try {
       // Re-authorize keeps the same folder; otherwise pick a new one (user gesture required for both).
       let handle = state.status === 'needs-permission' ? await loadFolderHandle() : undefined;
@@ -119,7 +131,8 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
   });
   $('dv-scan').addEventListener('click', () => send({ type: 'limenn:vault:scan' }));
   $('dv-unlink').addEventListener('click', async () => {
-    await unlinkFolder();
+    if (IS_MAC_APP) await macFolder.unlink();
+    else await unlinkFolder();
     await send({ type: 'limenn:vault:unlinked' });
     open = null;
     renderReview();

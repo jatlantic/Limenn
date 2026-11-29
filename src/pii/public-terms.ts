@@ -26,6 +26,12 @@ const TERMS = [
   'Schweizerische Post', 'Die Post', 'La Poste', 'La Posta', 'SBB', 'CFF', 'FFS', 'Swisscom', 'Salt', 'Sunrise', 'PostFinance', 'UBS', 'Credit Suisse',
   'Raiffeisen', 'ZKB', 'EU', 'European Union', 'Europäische Union', 'Union européenne', 'WHO', 'UNO', 'UN', 'OECD', 'ICD-10', 'DSGVO', 'GDPR', 'RGPD',
   'nDSG', 'DSG', 'LPD', 'OR', 'ZGB', 'CO', 'CC',
+  // South Africa (property management, banking): laws and public bodies
+  'POPIA', 'POPI Act', 'PAIA', 'CSOS', 'STSMA', 'Sectional Titles Act', 'Body Corporate', 'Buffalo City Municipality', 'SARS', 'FNB', 'First National Bank', 'ABSA', 'ABSA BANK', 'Standard Bank', 'Nedbank', 'Capitec',
+  // accounting terms the NER model takes for organisations in ledgers
+  'Levies', 'Levy', 'Special Levy', 'Reserve Fund', 'Reserve Fund Levies', 'Balance b/f', 'Trial Balance', 'General Ledger', 'Water Recovered', 'Electricity Recovered',
+  // roles and bodies in sectional-title schemes (South Africa)
+  'Scheme', 'Trustees', 'Trustee', 'Caretaker', 'Managing Agent', 'Body Corporate', 'Conduct Rules', 'Security Desk', 'Portfolio Manager',
 ];
 
 const PUBLIC = new Set(TERMS.map((t) => t.toLowerCase()));
@@ -51,3 +57,10 @@ export function isProductLike(s: string): boolean {
   }
   return false;
 }
+
+// ---------------------------------------------------------------- catalog (Rules sheet)
+
+export const PUBLIC_TERMS_CATALOG: import('./types').RuleInfo[] = [
+  { id: 'public-terms', group: 'exclude', type: 'PERSON/ORG/LOCATION', file: 'public-terms.ts', definition: 'Public names that stay readable: software and platforms, countries, public bodies (CH, EU, ZA), SA banks, laws, scheme roles', examples: [], conditions: 'Filters model hits and organisation rules; regex identifiers are never filtered', words: TERMS },
+  { id: 'geo-phrase', group: 'exclude', type: 'LOCATION', file: 'public-terms.ts', definition: 'A description of a public place ("capital of …", "Hauptstadt der …")', examples: ['Hauptstadt der Schweiz', 'capital of France'], re: GEO_PHRASE },
+];
