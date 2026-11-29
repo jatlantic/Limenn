@@ -145,9 +145,9 @@ async function render() {
                 : `<div class="status done"><span class="dot"></span>${t.protectedCount ?? 0} values protected · sent to ${LABEL[t.site]} <button data-show-clean="${t.id}" title="Show exactly what was sent, with placeholders">what ${LABEL[t.site]} saw</button> <button data-details="${t.id}" title="Open the side panel for this message: what was found, per document">details</button></div>`;
       const ai =
         t.answer || t.raw
-          ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>${t.done ? '' : '· writing…'}</div><div class="text">${await answerHtml(t)}</div>${t.done ? `<div class="ai-actions"><button class="btn sm primary" data-copy="${t.id}" title="Copy the answer with your real data filled in">copy with your real data</button><button class="btn sm ghost" data-copy-raw="${t.id}" title="Copy the answer as the AI wrote it, with placeholders">copy as ${LABEL[t.site]} wrote it</button></div>` : ''}</div>`
+          ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>${t.done ? '' : `<span class="ai-busy" title="${LABEL[t.site]} is still writing"><i></i><i></i><i></i></span> writing`}</div><div class="text">${await answerHtml(t)}</div>${t.done ? `<div class="ai-actions"><button class="btn sm primary" data-copy="${t.id}" title="Copy the answer with your real data filled in">copy with your real data</button><button class="btn sm ghost" data-copy-raw="${t.id}" title="Copy the answer as the AI wrote it, with placeholders">copy as ${LABEL[t.site]} wrote it</button></div>` : ''}</div>`
           : t.status === 'sent'
-            ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>· waiting for the answer…</div>${t.diag && Date.now() - t.diag.at < 20000 ? `<div class="text" style="opacity:.7;font-size:12px">${esc(t.diag.why)}${t.diag.hidden ? ' (the chat tab is in the background)' : ''}. <button data-show-chat="${t.site}">show the ${LABEL[t.site]} tab</button></div>` : ''}</div>`
+            ? `<div class="msg ai waiting"><div class="who"><b>${LABEL[t.site]}</b><span class="ai-busy" title="Cleaning is done; ${LABEL[t.site]} is working on the answer"><i></i><i></i><i></i></span> is working on it</div><div class="handoff">limenn is done (cleaned on your device). The wait now is on ${LABEL[t.site]}'s side.</div>${t.diag && Date.now() - t.diag.at < 20000 ? `<div class="text" style="opacity:.7;font-size:12px">${esc(t.diag.why)}${t.diag.hidden ? ' (the chat tab is in the background)' : ''}. <button data-show-chat="${t.site}">show the ${LABEL[t.site]} tab</button></div>` : ''}</div>`
             : '';
       return `<article class="turn" data-id="${t.id}">
         <div class="msg you"><div class="who">you</div><div class="text" title="Click a word to protect it from now on">${t.prompt ? esc(t.prompt) : '<span class="muted">(no message, document only)</span>'}</div>${t.files.length ? `<div class="files">${t.files.map((f) => `<span>${esc(f)}</span>`).join('')}</div>` : ''}</div>
@@ -408,6 +408,8 @@ async function renderHistory() {
 }
 
 function setHistoryOpen(open: boolean) {
+  // History and the side panel (details) take turns: opening one closes the other.
+  if (open && panelOpen) closePanel();
   $('history').hidden = !open;
   // Wide windows: the drawer pushes the page aside instead of covering the header.
   document.body.classList.toggle('history-open', open);
@@ -547,17 +549,36 @@ async function restoredText(turn: Turn): Promise<string> {
 
 // ---------- details: the side panel, showing one message ----------
 
-const sidebar = () => (globalThis as unknown as { browser?: { sidebarAction?: { open(): Promise<void> } } }).browser?.sidebarAction;
+const sidebar = () => (globalThis as unknown as { browser?: { sidebarAction?: { open(): Promise<void>; close?(): Promise<void> } } }).browser?.sidebarAction;
 let windowId: number | undefined;
-chrome.windows?.getCurrent().then((w) => (windowId = w.id), () => {});
+// Whether this window's side panel is open (the background tells us when it opens or closes).
+let panelOpen = false;
+chrome.windows?.getCurrent().then(
+  (w) => {
+    windowId = w.id;
+    chrome.runtime.sendMessage({ type: 'limenn:panel:query', windowId }).then((r) => (panelOpen = !!r?.open), () => {});
+  },
+  () => {},
+);
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'limenn:panel-state' && msg.windowId === windowId) panelOpen = msg.open;
+  return false;
+});
+function closePanel() {
+  if (chrome.sidePanel) chrome.runtime.sendMessage({ type: 'limenn:panel:close', windowId }).catch(() => {});
+  else sidebar()?.close?.().catch(() => {});
+  panelOpen = false;
+}
 /** Opens the panel right in the click (browsers only allow that from a user action), then points it at the message. */
 function openDetails(jobId?: string) {
+  setHistoryOpen(false);
   if (chrome.sidePanel && windowId != null) chrome.sidePanel.open({ windowId }).catch(console.error);
   else sidebar()?.open().catch(console.error);
   const id = jobId ?? [...thread.turns].reverse().find((t) => t.clean != null)?.id;
   if (id) chrome.runtime.sendMessage({ type: 'limenn:show-job', jobId: id }).catch(() => {});
 }
-$('details-btn').addEventListener('click', () => openDetails());
+// The header button toggles the panel; a message's own "details" link always shows that message.
+$('details-btn').addEventListener('click', () => (panelOpen ? closePanel() : openDetails()));
 
 $('thread').addEventListener('click', async (e) => {
   const el = e.target as HTMLElement;

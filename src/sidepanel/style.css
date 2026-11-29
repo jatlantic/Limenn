@@ -41,6 +41,13 @@ main { padding: 4px 14px 28px; display: grid; gap: 12px; }
 
 /* pipeline timeline */
 .steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.steps-box > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 0; font: 500 11px/1.4 var(--mono); color: var(--muted); }
+.steps-box > summary::-webkit-details-marker { display: none; }
+.steps-box > summary::before { content: '▸'; color: var(--accent); transition: transform 0.15s; }
+.steps-box[open] > summary::before { transform: rotate(90deg); }
+.steps-box .steps-title { color: var(--accent); }
+.steps-box .steps-sum { margin-left: auto; text-align: right; }
+.steps-box .busy { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--accent); animation: spin 0.8s linear infinite; vertical-align: -1px; }
 .step { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 9px 0; position: relative; }
 /* narrow panel: the step's numbers go under its title instead of being cut off at the right edge */
 @media (max-width: 380px) { .step { grid-template-columns: 22px minmax(0, 1fr); } .step .res { grid-column: 2; text-align: left; white-space: normal; padding-top: 0; } }

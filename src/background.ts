@@ -12,6 +12,23 @@ const firefoxSidebar = () => (globalThis as unknown as { browser?: { sidebarActi
 if (chrome.sidePanel) chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 else chrome.action.onClicked.addListener(() => void firefoxSidebar()?.toggle().catch(console.error));
 
+// Windows whose side panel is open (the panel connects while it is open), so "Details" in the bar can close it again.
+const openPanels = new Map<number, chrome.runtime.Port>();
+chrome.runtime.onConnect?.addListener((port) => {
+  const m = /^limenn:panel:(\d+)$/.exec(port.name);
+  if (!m) return;
+  const win = +m[1];
+  openPanels.set(win, port);
+  // Tell the workspace, so its "details" button can toggle and its history drawer can close the panel.
+  const announce = (open: boolean) => chrome.runtime.sendMessage({ type: 'limenn:panel-state', windowId: win, open }).catch(() => {});
+  announce(true);
+  port.onDisconnect.addListener(() => {
+    if (openPanels.get(win) !== port) return;
+    openPanels.delete(win);
+    announce(false);
+  });
+});
+
 // Firefox may not offer this (or content scripts may not reach storage.session); the content script then asks us for the vault.
 const allowContentScripts = () =>
   Promise.resolve(chrome.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' })).catch(console.error);
@@ -435,6 +452,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true;
 
     // "details" on a workspace message: show that message in the side panel (it follows LAST_JOB_KEY).
+    // Workspace: is the side panel open in this window / close it.
+    case 'limenn:panel:query':
+      sendResponse({ open: openPanels.has(msg.windowId) });
+      return false;
+    case 'limenn:panel:close':
+      openPanels.get(msg.windowId)?.postMessage({ type: 'close' });
+      return false;
+
     case 'limenn:show-job':
       chrome.storage.session.get(JOBS_KEY).then(async (s) => {
         const job = ((s[JOBS_KEY] ?? {}) as Record<string, JobState>)[msg.jobId];
@@ -469,11 +494,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return false;
 
     case 'limenn:open-panel':
+      // A toggle: opens the panel, or closes it when it is already open in this window.
       if (chrome.sidePanel) {
-        if (sender.tab?.id != null) chrome.sidePanel.open({ tabId: sender.tab.id }).catch(console.error);
+        const open = sender.tab ? openPanels.get(sender.tab.windowId) : undefined;
+        if (open) open.postMessage({ type: 'close' });
+        else if (sender.tab?.id != null) chrome.sidePanel.open({ tabId: sender.tab.id }).catch(console.error);
       } else {
         // Firefox only opens the sidebar from a user action; if this relay is not accepted as one, the toolbar button still works.
-        firefoxSidebar()?.open().catch(() => {});
+        firefoxSidebar()?.toggle().catch(() => {});
       }
       return false;
 

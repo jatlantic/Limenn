@@ -44,7 +44,7 @@ rmSync(resolve(root, '.cache/e2e-profile/Default/Service Worker'), { recursive: 
 const ctx = await launchPersistentContext({
   userDataDir: resolve(root, '.cache/e2e-profile'),
   headless: false,
-  extensionPaths: [resolve(root, 'dist')],
+  extensionPaths: [resolve(root, process.env.LIMENN_EXT ?? 'dist')], // LIMENN_EXT: test another build, e.g. an unpacked release
   viewport: null,
   args: ['--window-size=1500,950'],
 });
@@ -173,6 +173,8 @@ async function runWorkspace() {
   await ws.screenshot({ path: `${out}/ws-1-filled.png` });
   const t0 = Date.now();
   await ws.click('#send');
+  // Hand-off to the chat site: limenn is done, the AI is working (screenshot it once, without blocking the run).
+  ws.waitForSelector('.turn .ai-busy', { timeout: 600_000 }).then(() => ws.screenshot({ path: `${out}/ws-2a-ai-working.png` })).catch(() => {});
 
   // Done when the turn shows an answer with its copy buttons, an error, or a held-back review.
   const result = await ws
@@ -249,7 +251,8 @@ async function runWorkspace() {
       console.log(`sent message (from the chat page): ${sent.text.length} chars, ${placeholders} placeholders, note ×${notes}, document ${asFile ? 'as an uploaded file' : 'inline as text'}, real values: ${leakedDom.length}`, leakedDom);
       failures += leakedDom.length;
       if (notes !== 1) failures++;
-      if (!placeholders) failures++;
+      // With a document-only prompt (--letter) the placeholders are in the uploaded file, not in the message text.
+      if (!placeholders && !(asFile && letter)) failures++;
       if (fixture.keys[1]) {
         const docKeep = expected[fixture.keys[1]].mustKeep.filter((s) => sent.text.includes(s)).length;
         if (!asFile) console.log(`document terms kept in the message: ${docKeep}/${expected[fixture.keys[1]].mustKeep.length}`);

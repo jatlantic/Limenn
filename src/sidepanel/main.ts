@@ -16,6 +16,20 @@ import { initDocVault } from './docvault';
 import { RISK_LABEL } from '../pii/guard';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+// Tell the background this window's panel is open, so "Details" in the bar closes it when clicked again.
+// Reconnect when the service worker restarts (that drops the port).
+function announceOpen() {
+  if (!chrome.runtime.connect || !chrome.windows?.getCurrent) return;
+  // Only in the real side panel (there getCurrent() has no tab), not when sidepanel.html is open as a normal tab.
+  Promise.all([chrome.tabs?.getCurrent?.(), chrome.windows.getCurrent()]).then(([tab, w]) => {
+    if (tab || w.id == null) return;
+    const port = chrome.runtime.connect({ name: `limenn:panel:${w.id}` });
+    port.onMessage.addListener((msg) => msg?.type === 'close' && window.close());
+    port.onDisconnect.addListener(() => setTimeout(announceOpen, 500));
+  }).catch(() => {});
+}
+announceOpen();
 /** What the user sees as the origin of a detection (no technique names). */
 const SOURCE_LABEL: Record<string, string> = { regex: 'format', ner: 'context', jev: 'second look', manual: 'you' };
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -95,6 +109,12 @@ function renderSteps(item: ItemView) {
     stepRow(item.kind === 'file' ? 3 : 2, 'Names in context', 'People, organisations, places — on this device', s.ner, resText(s.ner, 'found') + (s.ner.info && s.ner.status === 'done' ? `<br>${esc(s.ner.info)}` : '')),
     stepRow(item.kind === 'file' ? 4 : 3, site(), `Cleaned text + files handed to ${site()}`, siteState, siteRes),
   ].join('');
+  // Folded by default: one line says where it stands; click to see each step.
+  const steps = [s.extract, s.regex, s.ner].filter((x) => item.kind === 'file' || x !== s.extract);
+  const busy = steps.some((x) => x?.status === 'running');
+  const failed = steps.some((x) => x?.status === 'error');
+  const found = item.entities.length;
+  $('steps-sum').innerHTML = busy ? '<span class="busy"></span>cleaning on this device…' : failed ? '<span style="color:var(--red)">a step failed</span>' : `${found} protected · ${esc(siteRes)}`;
 }
 
 function renderJob() {
@@ -117,6 +137,7 @@ function renderJob() {
   if (!job.items.length) {
     $('tabs').innerHTML = '';
     $('steps').innerHTML = stepRow(1, 'Preparing', 'Reading your input', { status: 'running' }, '');
+    $('steps-sum').innerHTML = '<span class="busy"></span>preparing…';
     $('original').innerHTML = '';
     $('clean-out').innerHTML = '';
     $('types').innerHTML = '';
