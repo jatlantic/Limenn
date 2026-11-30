@@ -7,7 +7,9 @@ import { customEntities } from '../pii/custom';
 import { isSpreadsheet, keepTypesFor, redact } from '../pii/pipeline';
 import { residualRisks } from '../pii/guard';
 import type { Entity } from '../pii/types';
-import { Vault } from '../pii/vault';
+import { Vault, type VaultData } from '../pii/vault';
+import { isPdfFile, restorePdf } from '../office/restore-pdf';
+import { restoreOfficeFile } from '../office/restore';
 import { applyEvent, emptySteps, type EngineResult, type EngineRun, type ItemView, type JobFile, type JobState } from '../shared/jobs';
 import { getClassifier, getGliner } from './model';
 import { browserVaultFs, cachedVaultFs, folderAccess, loadFolderHandle } from '../docvault/browser-fs';
@@ -224,6 +226,19 @@ async function vaultScan(settings: Settings) {
   return scanning;
 }
 
+/** A file the AI made (placeholders only) → a copy with the real values, for the bar and the workspace. */
+type RestoreMsg = { target: 'engine'; type: 'restore-file'; name: string; b64: string; vault?: VaultData };
+
+async function restoreFile(msg: RestoreMsg): Promise<object> {
+  const bytes = Uint8Array.from(atob(msg.b64), (c) => c.charCodeAt(0));
+  const v = new Vault(msg.vault);
+  const lookup = (id: string) => v.lookup(id);
+  const r = isPdfFile(msg.name) ? await restorePdf(msg.name, bytes, lookup, pdfjs) : await restoreOfficeFile(msg.name, bytes, lookup);
+  let bin = '';
+  for (let i = 0; i < r.bytes.length; i += 0x8000) bin += String.fromCharCode(...r.bytes.subarray(i, i + 0x8000));
+  return { name: r.name, b64: btoa(bin), restored: r.restored, unknown: r.unknown, simple: isPdfFile(msg.name) };
+}
+
 type VaultMsg =
   | { target: 'engine'; type: 'vault-scan'; settings: Settings }
   | { target: 'engine'; type: 'vault-doc'; id: string }
@@ -243,9 +258,16 @@ async function vaultMessage(msg: VaultMsg): Promise<object> {
 
 const modelStatus = (s: unknown) => chrome.runtime.sendMessage({ type: 'limenn:model', status: s }).catch(() => {});
 
-chrome.runtime.onMessage.addListener((msg: EngineRun | VaultMsg | { target: 'engine'; type: 'warm'; model: string } | { target: 'engine'; type: 'ping' }, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: EngineRun | VaultMsg | RestoreMsg | { target: 'engine'; type: 'warm'; model: string } | { target: 'engine'; type: 'ping' }, sender, sendResponse) => {
   // Only the service worker and extension pages drive the engine, never a content script on a web page.
   if (msg?.target !== 'engine' || sender.id !== chrome.runtime.id || sender.tab) return false;
+  if (msg.type === 'restore-file') {
+    restoreFile(msg).then(
+      (r) => sendResponse({ ok: true, ...r }),
+      (e: Error) => sendResponse({ ok: false, error: e.message }),
+    );
+    return true;
+  }
   if (msg.type !== 'run' && msg.type !== 'warm' && msg.type !== 'ping') {
     vaultMessage(msg).then(
       (r) => sendResponse({ ok: true, ...(r as object) }),

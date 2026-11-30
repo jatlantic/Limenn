@@ -4,9 +4,9 @@
 // so far along, as cleaned text only.
 import { IS_MAC_APP } from '../shared/platform';
 import type { SiteAdapter } from '../content/adapters';
-import { DOCVAULT_KEY, type DocVaultState, emptyDocVault, HISTORY_KEY, type HistoryEntry, type JobFile, type JobState } from '../shared/jobs';
+import { DOCVAULT_KEY, type DocVaultState, emptyDocVault, HISTORY_KEY, type HistoryEntry, type JobFile, type JobState, JOBS_KEY, WS_TABS_KEY } from '../shared/jobs';
 import { logoSvg } from '../shared/logo';
-import { ENABLED_KEY, SETTINGS_KEY } from '../shared/messages';
+import { SETTINGS_KEY } from '../shared/messages';
 import { addProtected, loadSettings, loadVault } from '../shared/storage';
 import type { Settings } from '../pii/types';
 import { PLACEHOLDER_RE, placeholderId } from '../pii/vault';
@@ -17,6 +17,8 @@ import { RISK_LABEL, riskContext } from '../pii/guard';
 import { attachProtect } from '../shared/protect-popover';
 import { openSettingsAt } from '../shared/contact';
 import { ICON } from '../shared/icons';
+import { type ANode, renderTree } from '../shared/answer-format';
+import { bindModeSwitch, type Mode, modeSwitchHtml, sendLabel } from '../shared/mode';
 
 type Site = SiteAdapter['id'];
 interface Turn {
@@ -29,6 +31,8 @@ interface Turn {
   status: 'running' | 'sent' | 'cleaned' | 'error';
   step?: string;
   protectedCount?: number;
+  /** Asked in the limenn bar on the chat site this workspace drives (same conversation). */
+  viaBar?: boolean;
   /** Sent with protection switched off. */
   unprotected?: boolean;
   /** The message went out with earlier turns as context in front of it (so the shown text starts after '---'). */
@@ -37,8 +41,10 @@ interface Turn {
   review?: ReviewItem[];
   answer?: string;
   raw?: string;
-  /** Last note from the chat tab about why no answer text is there yet. */
-  diag?: { why: string; messages: number; hidden: boolean; at: number };
+  /** The answer's structure as the site rendered it (lists, headings, tables), text with placeholders. */
+  blocks?: ANode[];
+  /** The chat site's own error shown while waiting for the answer ("You've reached your limit…"). */
+  siteError?: string;
   done?: boolean;
   error?: string;
 }
@@ -87,7 +93,10 @@ let picked: { id: string; name: string }[] = [];
 let docVault: DocVaultState = emptyDocVault();
 let busy = false;
 
-const save = () => chrome.storage.session.set({ [THREAD_KEY]: thread, [ARCHIVE_KEY]: archive }).catch(() => {});
+const save = () => {
+  if (!$('history').hidden) renderHistory();
+  return chrome.storage.session.set({ [THREAD_KEY]: thread, [ARCHIVE_KEY]: archive }).catch(() => {});
+};
 
 function toast(msg: string, error = false) {
   const t = $('toast');
@@ -129,7 +138,9 @@ function reviewHtml(t: Turn): string {
   return `<div class="review">${items}<div class="review-actions"><button class="btn sm primary" data-review="resend" data-turn="${t.id}" title="Clean again with your new choices and send if nothing is flagged any more">clean again &amp; send</button><button class="btn sm" data-review="force" data-turn="${t.id}" title="Send the cleaned text as it is">send anyway</button><button class="btn ghost sm" data-review="dismiss" data-turn="${t.id}" title="Do not send this">don't send</button></div></div>`;
 }
 
+let renderGen = 0;
 async function render() {
+  const gen = ++renderGen;
   document.querySelectorAll<HTMLButtonElement>('.sites button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.site === thread.site)));
   $<HTMLTextAreaElement>('prompt').placeholder = `Ask ${LABEL[thread.site]} privately…`;
   // In the Mac app the button shows the site's page in the app (to sign in or look at the conversation).
@@ -140,30 +151,58 @@ async function render() {
     thread.turns.map(async (t) => {
       const status =
         t.status === 'error'
-          ? `<div class="status error"><span class="dot"></span>${esc(t.error ?? 'Something went wrong')}${t.clean != null ? ` <button data-details="${t.id}" title="Open the side panel for this message">details</button>` : ''}</div>`
+          ? `<div class="status error"><span class="dot"></span>${esc(t.error ?? 'Something went wrong')}</div>`
           : t.status === 'running'
             ? `<div class="status"><span class="dot"></span>${esc(t.step ?? 'cleaning on this device…')}</div>`
+            : t.status === 'cleaned' && !reviewCount(t)
+              ? `<div class="status review-ready"><span class="dot"></span>Review: this is what ${LABEL[t.site]} will see. Nothing is sent yet. Click a word to protect it.</div><pre class="clean" data-clean="${t.id}">${esc(t.clean ?? '')}</pre><div class="review-actions"><button class="send" data-review="force" data-turn="${t.id}" title="Send this cleaned text to ${LABEL[t.site]}">Send safely ${ICON.send}</button><button class="btn ghost sm" data-review="dismiss" data-turn="${t.id}" title="Do not send this">don't send</button></div>`
             : t.status === 'cleaned'
               ? `<div class="status error"><span class="dot"></span>held back: ${reviewCount(t)} thing${reviewCount(t) === 1 ? '' : 's'} in the cleaned text still look${reviewCount(t) === 1 ? 's' : ''} personal. Nothing was sent.</div>${reviewHtml(t)}`
               : t.unprotected
                 ? `<div class="status unprotected"><span class="dot"></span>protection off · sent to ${LABEL[t.site]} unchanged</div>`
-                : `<div class="status done"><span class="dot"></span>${t.protectedCount ?? 0} values protected · sent to ${LABEL[t.site]} <button data-show-clean="${t.id}" title="Show exactly what was sent, with placeholders">what ${LABEL[t.site]} saw</button> <button data-details="${t.id}" title="Open the side panel for this message: what was found, per document">details</button></div>`;
+                : `<div class="status done"><span class="dot"></span>Limenn is done. Local cleanup complete. ${t.protectedCount ?? 0} value${t.protectedCount === 1 ? '' : 's'} protected. <button data-show-clean="${t.id}" title="Show exactly what was sent, with placeholders">what ${LABEL[t.site]} saw</button></div>`;
       const ai =
         t.answer || t.raw
-          ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>${t.done ? '' : `<span class="ai-busy" title="${LABEL[t.site]} is still writing"><i></i><i></i><i></i></span> writing`}</div><div class="text">${await answerHtml(t)}</div>${t.done ? `<div class="ai-actions"><button class="btn sm primary" data-copy="${t.id}" title="Copy the answer with your real data filled in">copy with your real data</button><button class="btn sm ghost" data-copy-raw="${t.id}" title="Copy the answer as the AI wrote it, with placeholders">copy as ${LABEL[t.site]} wrote it</button></div>` : ''}</div>`
+          ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>${t.done ? '' : `<span class="ai-busy" title="${LABEL[t.site]} is still writing"><i></i><i></i><i></i></span> writing`}</div><div class="text${t.blocks?.length ? ' md' : ''}" data-answer="${t.id}">${t.blocks?.length ? '' : await answerHtml(t)}</div>${t.done ? `<div class="ai-actions"><button class="btn sm primary" data-copy="${t.id}" title="Copy the answer with your real data filled in">copy with your real data</button><button class="btn sm ghost" data-copy-raw="${t.id}" title="Copy the answer as the AI wrote it, with placeholders">copy as ${LABEL[t.site]} wrote it</button></div>` : ''}</div>`
           : t.status === 'sent'
-            ? `<div class="msg ai waiting"><div class="who"><b>${LABEL[t.site]}</b><span class="ai-busy" title="Cleaning is done; ${LABEL[t.site]} is working on the answer"><i></i><i></i><i></i></span> is working on it</div><div class="handoff">limenn is done (cleaned on your device). The wait now is on ${LABEL[t.site]}'s side.</div>${t.diag && Date.now() - t.diag.at < 20000 ? `<div class="text" style="opacity:.7;font-size:12px">${esc(t.diag.why)}${t.diag.hidden ? ' (the chat tab is in the background)' : ''}. <button data-show-chat="${t.site}">show the ${LABEL[t.site]} tab</button></div>` : ''}</div>`
+            ? `<div class="msg ai waiting"><div class="who"><span class="ai-busy" title="Limenn is done; the wait is on ${LABEL[t.site]}'s side"><i></i><i></i><i></i></span> ${LABEL[t.site]} is working on it</div>${t.siteError ? `<div class="status error"><span class="dot"></span>${LABEL[t.site]} says: “${esc(t.siteError)}”</div>` : ''}</div>`
             : '';
       return `<article class="turn" data-id="${t.id}">
-        <div class="msg you"><div class="who">you</div><div class="text" title="Click a word to protect it from now on">${t.prompt ? esc(t.prompt) : '<span class="muted">(no message, document only)</span>'}</div>${t.files.length ? `<div class="files">${t.files.map((f) => `<span>${esc(f)}</span>`).join('')}</div>` : ''}</div>
+        <div class="msg you"><div class="who">you${t.viaBar ? ` · in the limenn bar on ${LABEL[t.site]}` : ''}</div><div class="text" title="Click a word to protect it from now on">${t.prompt ? esc(t.prompt) : '<span class="muted">(no message, document only)</span>'}</div>${t.files.length ? `<div class="files">${t.files.map((f) => `<span>${esc(f)}</span>`).join('')}</div>` : ''}</div>
         ${status}
         <pre class="clean" data-clean="${t.id}" title="Click a word that should not have been sent to protect it from now on" hidden>${esc(t.clean ?? '')}</pre>
         ${ai}
       </article>`;
     }),
   );
+  if (gen !== renderGen) return;
   $('thread').querySelectorAll('.turn').forEach((n) => n.remove());
   $('thread').insertAdjacentHTML('beforeend', html.join(''));
+  // Structured answers: rebuilt from text leaves only, with each placeholder's real value highlighted.
+  const structured = thread.turns.filter((t) => t.blocks?.length);
+  if (structured.length) {
+    const vault = await loadVault();
+    if (gen !== renderGen) return; // a newer render has replaced the thread meanwhile
+    const leaf = (s: string, into: Node) => {
+      let pos = 0;
+      for (const m of s.matchAll(new RegExp(PLACEHOLDER_RE.source, 'g'))) {
+        if (m.index! > pos) into.appendChild(document.createTextNode(s.slice(pos, m.index)));
+        const real = vault.lookup(placeholderId(m[1]))?.value;
+        if (real) {
+          const mark = document.createElement('mark');
+          mark.title = m[0];
+          mark.textContent = real;
+          into.appendChild(mark);
+        } else into.appendChild(document.createTextNode(m[0]));
+        pos = m.index! + m[0].length;
+      }
+      if (pos < s.length) into.appendChild(document.createTextNode(s.slice(pos)));
+    };
+    for (const t of structured) {
+      const box = document.querySelector(`[data-answer="${t.id}"]`);
+      if (box) renderTree(t.blocks!, box, leaf);
+    }
+  }
 }
 
 function renderChips() {
@@ -203,7 +242,8 @@ async function send() {
   const ta = $<HTMLTextAreaElement>('prompt');
   const prompt = ta.value.trim();
   if (busy || (!prompt && !files.length && !picked.length)) return;
-  const unprotected = (await chrome.storage.local.get(ENABLED_KEY))[ENABLED_KEY] === false;
+  const unprotected = mode === 'off';
+  const reviewFirst = mode === 'review';
   busy = true;
   $<HTMLButtonElement>('send').disabled = true;
   const site = thread.site;
@@ -228,6 +268,7 @@ async function send() {
       newChat,
       displayPrompt: prompt,
       unprotected,
+      review: reviewFirst,
       input: { prompt: context + prompt, files: jf, vaultDocs: sending.picked },
     });
     if (!res?.ok) throw new Error(res?.error ?? 'Could not send');
@@ -336,8 +377,8 @@ chrome.runtime.onMessage.addListener((msg) => {
     }
   }
   if (msg.type === 'limenn:answer-status') {
-    if (!turn.answer) {
-      turn.diag = { why: msg.why, messages: msg.messages, hidden: msg.hidden, at: Date.now() };
+    if (!turn.answer && (msg.siteError ?? undefined) !== turn.siteError) {
+      turn.siteError = msg.siteError ?? undefined;
       render();
     }
     return false;
@@ -345,6 +386,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'limenn:answer') {
     turn.answer = msg.text;
     turn.raw = msg.raw;
+    if (msg.blocks) turn.blocks = msg.blocks;
     turn.done = msg.done;
     if (msg.done) save();
     render().then(() => msg.done && scrollDown());
@@ -369,19 +411,14 @@ $('new-chat').addEventListener('click', () => {
   render();
   $('prompt').focus();
 });
-// Protection on/off: the same setting as the Limenn bar and the side panel.
-function setEnabledUi(on: boolean) {
-  $<HTMLInputElement>('enabled').checked = on;
-  document.body.classList.toggle('off', !on);
-  $('off-badge').hidden = on;
+// Protection mode (off · review · protect): the same setting as the Limenn bar and the side panel.
+let mode: Mode = 'protect';
+$('mode-slot').outerHTML = modeSwitchHtml();
+bindModeSwitch(document.querySelector<HTMLElement>('.box .mode')!, (m) => {
+  mode = m;
+  document.body.classList.toggle('off', m === 'off');
+  $('send-label').textContent = sendLabel(m);
   render();
-}
-chrome.storage.local.get(ENABLED_KEY).then((r) => setEnabledUi(r[ENABLED_KEY] !== false));
-chrome.storage.local.onChanged.addListener((c) => c[ENABLED_KEY] && setEnabledUi(c[ENABLED_KEY].newValue !== false));
-$<HTMLInputElement>('enabled').addEventListener('change', (e) => {
-  const on = (e.target as HTMLInputElement).checked;
-  chrome.storage.local.set({ [ENABLED_KEY]: on });
-  if (!on) toast('Protection is off: messages and files go to the AI unchanged until you switch it back on.', true);
 });
 $('open-site').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'limenn:workspace:open-site', site: thread.site }));
 
@@ -393,55 +430,77 @@ function archiveCurrent() {
 }
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const SOURCE: Record<HistoryEntry['source'], string> = { workspace: 'workspace', overlay: 'limenn bar', panel: 'side panel' };
 
-async function renderHistory() {
-  const entries = (((await chrome.storage.session.get(HISTORY_KEY))[HISTORY_KEY] ?? []) as HistoryEntry[]).slice().reverse();
-  const threadOf = (id: string) => [thread, ...archive].find((t) => t.turns.some((x) => x.id === id));
-  $('history-list').innerHTML = entries.length
-    ? entries
-        .map((e) => {
-          const th = e.source === 'workspace' ? threadOf(e.id) : undefined;
-          const files = e.files.length ? ` · ${e.files.length} file${e.files.length > 1 ? 's' : ''}` : '';
-          return `<li><button ${th ? `data-thread="${th.id}"` : 'disabled'} title="${th ? 'Open this conversation' : 'Asked directly on the site'}">
-            <span class="meta"><b>${esc(e.site ?? '')}</b><span>${time(e.at)}</span><span>${SOURCE[e.source]}</span><span>${e.protected} protected${files}</span>${e.status === 'error' ? '<span class="danger">failed</span>' : ''}</span>
-            <span class="q">${esc(e.prompt || e.files.join(', ') || '(empty)')}</span></button></li>`;
-        })
-        .join('')
-    : '<li class="empty">Nothing asked yet in this session.</li>';
+/** Left sidebar, like ChatGPT: New chat on top, then this session's chats (newest first). */
+function renderHistory() {
+  const chats = [thread, ...archive.slice().reverse()].filter((t, i) => i === 0 || t.turns.length);
+  $('history-list').innerHTML = chats
+    .map((t) => {
+      const first = t.turns[0];
+      const title = first ? first.prompt || first.files.join(', ') || '(document only)' : 'New chat';
+      const meta = first ? `${LABEL[first.site]} · ${time(t.startedAt)} · ${t.turns.length} message${t.turns.length === 1 ? '' : 's'}` : 'not started yet';
+      return `<li><button data-thread="${t.id}" class="${t.id === thread.id ? 'current' : ''}" title="${t.id === thread.id ? 'This chat' : 'Open this chat'}"><span class="q">${esc(title)}</span><span class="meta">${esc(meta)}</span></button></li>`;
+    })
+    .join('');
 }
 
-function setHistoryOpen(open: boolean) {
-  // History and the side panel (details) take turns: opening one closes the other.
-  if (open && panelOpen) closePanel();
+const WIDE = matchMedia('(min-width: 900px)');
+function setHistoryOpen(open: boolean, remember = true) {
   $('history').hidden = !open;
-  // Wide windows: the drawer pushes the page aside instead of covering the header.
+  // Wide windows: the sidebar pushes the page aside instead of covering it.
   document.body.classList.toggle('history-open', open);
   $('history-btn').setAttribute('aria-expanded', String(open));
+  if (remember && WIDE.matches) localStorage.setItem('limenn.ws.sidebar', open ? '1' : '0');
   if (open) renderHistory();
 }
+$('history-btn').innerHTML = ICON.sidebar;
+$('history-close').innerHTML = ICON.sidebar;
+$('new-chat').insertAdjacentHTML('afterbegin', ICON.plus);
+setHistoryOpen(WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false);
 $('history-btn').addEventListener('click', () => setHistoryOpen($('history').hidden === true));
 $('history-close').addEventListener('click', () => setHistoryOpen(false));
-document.addEventListener('keydown', (e) => e.key === 'Escape' && setHistoryOpen(false));
+document.addEventListener('keydown', (e) => e.key === 'Escape' && !WIDE.matches && setHistoryOpen(false));
 $('history-list').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-thread]')?.dataset.thread;
   const found = archive.find((t) => t.id === id);
-  if (!found || id === thread.id) return setHistoryOpen(false);
+  if (!found || id === thread.id) return;
   // Reopen it: continuing starts fresh chats that receive the conversation so far as cleaned context.
   archiveCurrent();
   thread = { ...found, seenBy: {}, newChat: Object.fromEntries(ALL_SITES.map((s) => [s, true])) };
   archive = archive.filter((t) => t.id !== found.id);
   save();
   render().then(scrollDown);
-  setHistoryOpen(false);
+  if (!WIDE.matches) setHistoryOpen(false);
 });
 $('history-clear').addEventListener('click', async () => {
   await chrome.storage.session.remove([HISTORY_KEY, ARCHIVE_KEY]);
   archive = [];
   renderHistory();
-  toast('History cleared.');
+  toast('All chats of this session deleted.');
 });
-chrome.storage.session.onChanged.addListener((c) => c[HISTORY_KEY] && !$('history').hidden && renderHistory());
+// Messages asked in the limenn bar on the chat tab this workspace drives belong to the same conversation: show them here.
+const SITE_OF_LABEL = Object.fromEntries(ALL_SITES.map((s) => [LABEL[s], s])) as Record<string, Site>;
+async function adoptBarTurns(entries: HistoryEntry[]) {
+  const fresh = entries.filter((e) => e.source === 'overlay' && e.status !== 'error' && e.at >= thread.startedAt && e.site && SITE_OF_LABEL[e.site] && !thread.turns.some((t) => t.id === e.id));
+  if (!fresh.length) return;
+  const r = await chrome.storage.session.get([JOBS_KEY, WS_TABS_KEY]);
+  const jobs = (r[JOBS_KEY] ?? {}) as Record<string, JobState>;
+  const tabs = (r[WS_TABS_KEY] ?? {}) as Record<string, number>;
+  let added = false;
+  for (const e of fresh) {
+    const site = SITE_OF_LABEL[e.site!];
+    const job = jobs[e.id];
+    if (!job || tabs[site] == null || job.tabId !== tabs[site] || thread.turns.some((t) => t.id === e.id)) continue;
+    thread.turns.push({ id: e.id, site, prompt: e.prompt, files: e.files, status: 'sent', viaBar: true, protectedCount: e.protected, clean: job.items.find((i) => i.kind === 'prompt')?.clean ?? '' });
+    thread.seenBy[site] = [...(thread.seenBy[site] ?? []), e.id];
+    added = true;
+  }
+  if (!added) return;
+  save();
+  render().then(scrollDown);
+}
+chrome.storage.session.onChanged.addListener((c) => c[HISTORY_KEY] && adoptBarTurns((c[HISTORY_KEY].newValue ?? []) as HistoryEntry[]));
+
 $('send').addEventListener('click', send);
 $('prompt').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -474,6 +533,7 @@ async function addFiles(list: File[]) {
   const toRestore: File[] = [];
   for (const f of list) {
     if (vault && isOfficeFile(f.name) && (await hasKnownPlaceholders(f.name, new Uint8Array(await f.arrayBuffer()), (id) => vault.lookup(id)).catch(() => false))) toRestore.push(f);
+    else if (/\.pdf$/i.test(f.name) && (await restorePdfFile(f))) continue;
     else files.push(f);
   }
   renderChips();
@@ -481,6 +541,18 @@ async function addFiles(list: File[]) {
 }
 
 // ---------- files the AI made: put the real values back ----------
+
+/** A PDF with this conversation's placeholders is the AI's work coming back: save a simple copy with the real values. */
+async function restorePdfFile(f: File): Promise<boolean> {
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const r = await chrome.runtime.sendMessage({ type: 'limenn:restore-file', name: f.name, b64: btoa(bin) }).catch(() => null);
+  if (!r?.ok || !r.restored) return false;
+  downloadFile(r.name, Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)), 'application/pdf');
+  toast(`Saved ${r.name}: ${r.restored} value${r.restored === 1 ? '' : 's'} filled in (simple text-only copy of the PDF).`);
+  return true;
+}
 
 function downloadFile(name: string, bytes: Uint8Array, type: string) {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: type || 'application/octet-stream' }));
@@ -571,7 +643,6 @@ function closePanel() {
 }
 /** Opens the panel right in the click (browsers only allow that from a user action), then points it at the message. */
 function openDetails(jobId?: string) {
-  setHistoryOpen(false);
   if (chrome.sidePanel && windowId != null) chrome.sidePanel.open({ windowId }).catch(console.error);
   else sidebar()?.open().catch(console.error);
   const id = jobId ?? [...thread.turns].reverse().find((t) => t.clean != null)?.id;
@@ -634,6 +705,8 @@ chrome.storage.session.get([THREAD_KEY, ARCHIVE_KEY]).then((r) => {
   // A turn that was still running when the tab was closed won't finish.
   thread.turns.forEach((t) => t.status === 'running' && Object.assign(t, { status: 'error', error: 'Interrupted' }));
   render();
+  renderHistory();
+  chrome.storage.session.get(HISTORY_KEY).then((h) => adoptBarTurns((h[HISTORY_KEY] ?? []) as HistoryEntry[]));
 });
 $('prompt').focus();
 

@@ -10,6 +10,7 @@ import type { JobState } from '../shared/jobs';
 import { PLACEHOLDER_RE, placeholderId, type VaultData } from '../pii/vault';
 import { pickAdapter } from './adapters';
 import { mountOverlay } from './overlay';
+import { type ANode, captureTree } from '../shared/answer-format';
 import { IS_MAC_APP } from '../shared/platform';
 
 const found = pickAdapter(location.href);
@@ -123,19 +124,47 @@ async function attachFiles(files: File[]) {
   });
 }
 
+/**
+ * The chat site's own visible error, if any: a limit banner, toast or alert ("You've reached your limit for file
+ * uploads"). Shown in place of our generic message, so the user knows why it did not go out.
+ */
+const ERROR_WORDS = /limit|reached|exceeded|too many|upgrade|try again|unable to|couldn['’]t|could not|failed|not available|something went wrong|error/i;
+function siteError(): string | null {
+  const own = (el: Element) => el.closest('#limenn-bar-host');
+  const visible = (el: HTMLElement) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const pick = (els: Iterable<HTMLElement>) => {
+    for (const el of els) {
+      if (own(el) || !visible(el)) continue;
+      const t = el.innerText?.replace(/\s+/g, ' ').trim();
+      if (t && t.length >= 12 && t.length <= 300 && ERROR_WORDS.test(t)) return t;
+    }
+    return null;
+  };
+  // 1. Alerts and toasts anywhere on the page.
+  const alerts = pick(document.querySelectorAll<HTMLElement>('[role="alert"], [role="status"], [aria-live="assertive"], [data-testid*="toast" i], [class*="toast" i], [class*="banner" i]'));
+  if (alerts) return alerts;
+  // 2. Messages shown right around the composer (where ChatGPT and Claude put limit notices).
+  const box = q<HTMLElement>(SELECTORS.composer)?.closest('form, footer, [class*="composer" i]')?.parentElement;
+  return box ? pick(box.querySelectorAll<HTMLElement>('div, p, span')) : null;
+}
+const withSiteError = (msg: string) => {
+  const err = siteError();
+  return err ? `${site.label} says: “${err}”` : msg;
+};
+
 async function pressSend(timeout = 60000) {
   // An upload only finishes while the tab is shown; the workspace brings this tab forward before a send with documents.
   const btn = await waitFor(() => {
     const b = q<HTMLButtonElement>(SELECTORS.sendButton);
     return b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' ? b : null;
   }, timeout).catch(() => {
-    throw Object.assign(new Error('The send button stayed disabled (the upload may not have finished).'), { name: 'SendUnavailable' });
+    throw Object.assign(new Error(withSiteError('The send button stayed disabled (the upload may not have finished).')), { name: 'SendUnavailable' });
   });
   await wait(250);
   btn.click();
   // Confirm: the composer empties once Claude has taken the message.
   await waitFor(() => !composerText(q<HTMLElement>(SELECTORS.composer)).trim(), 10000).catch(() => {
-    throw new Error(`${site.label} did not accept the message`);
+    throw new Error(withSiteError(`${site.label} did not accept the message`));
   });
 }
 
@@ -167,7 +196,7 @@ function watchAnswer(jobId: string, resume?: { before: number; t0: number }) {
   const heartbeat = (messages: number, chars: number, why: string) => {
     if (Date.now() - lastBeat < 4000) return;
     lastBeat = Date.now();
-    chrome.runtime.sendMessage({ type: 'limenn:answer-status', jobId, why, messages, before, chars, hidden: document.hidden }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'limenn:answer-status', jobId, why, messages, before, chars, hidden: document.hidden, siteError: siteError() }).catch(() => {});
   };
   overlay?.aiState(jobId, 'waiting');
   const finish = () => {
@@ -212,7 +241,7 @@ function watchAnswer(jobId: string, resume?: { before: number; t0: number }) {
     lastRaw = rawText;
     lastDone = done;
     if (!done) overlay?.aiState(jobId, 'writing');
-    chrome.runtime.sendMessage({ type: 'limenn:answer', jobId, text, raw: rawText, done }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'limenn:answer', jobId, text, raw: rawText, blocks: answerBlocks(el), done }).catch(() => {});
     if (done) finish();
   };
   const obs = new MutationObserver(() => {
@@ -298,8 +327,15 @@ async function deliver(job: JobState, send: boolean) {
 }
 
 /** The visible answer text (without the screen-reader heading and the thinking summary). */
+const answerBodies = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(SELECTORS.answerBody)].filter((b) => !b.parentElement?.closest(SELECTORS.answerBody));
+
+/** The answer's structure (lists, headings, tables…) with placeholders in its text, for the workspace to rebuild. */
+function answerBlocks(el: HTMLElement): ANode[] {
+  return answerBodies(el).flatMap((b) => captureTree(b, unrestoreString));
+}
+
 function answerText(el: HTMLElement): string {
-  const bodies = [...el.querySelectorAll<HTMLElement>(SELECTORS.answerBody)].filter((b) => !b.parentElement?.closest(SELECTORS.answerBody));
+  const bodies = answerBodies(el);
   // No markdown body yet = the model is still thinking; report nothing instead of the thinking summary.
   return bodies.map((b) => b.innerText).join('\n\n').trim();
 }

@@ -24,6 +24,9 @@ All models are provided by their authors "as is", without warranty of any kind (
 | pdf.js (`pdfjs-dist`) | © Mozilla Foundation | [Apache License 2.0](licenses/Apache-2.0.txt) |
 | tesseract.js, tesseract.js-core | © Jerome Wu, Kevin Kwok, Guillermo Webster and contributors; Tesseract © Google | [Apache License 2.0](licenses/Apache-2.0.txt) |
 | JSZip | © Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso (used under its MIT option) | [MIT](licenses/MIT.txt) |
+| pdf-lib, @pdf-lib/standard-fonts, @pdf-lib/upng (writes the simple PDF copy when rehydrating a PDF) | © Andrew Dillon | [MIT](licenses/MIT.txt) |
+| pako (used by JSZip and pdf-lib) | © Vitaly Puzrin, Andrei Tuputcyn; zlib port © Jean-loup Gailly, Mark Adler | [MIT](licenses/MIT.txt) and [Zlib](licenses/Zlib.txt) |
+| tslib (helpers used by pdf-lib) | © Microsoft Corporation | [0BSD](licenses/0BSD.txt) |
 
 ## Fonts
 

@@ -120,9 +120,15 @@ Load the output folder as in A or B. The first build downloads every model, incl
 
 | | |
 |---|---|
-| **workspace**: limenn's own tab, and the most private way to use it. Write, pick ChatGPT, Claude or Grok, and read the answer with your data restored. Switch assistants mid-conversation, copy answers with one click, and see a history of the session (deleted when the browser closes). | <img src="docs/assets/workspace.png" width="420" alt="workspace"> |
-| **limenn bar**: appears at the top of chatgpt.com, claude.ai and grok.com. Type there instead of the site's own box. Drag it anywhere on the page. | <img src="docs/assets/bar.png" width="420" alt="limenn bar on chatgpt.com"> |
+| **workspace**: limenn's own tab, and the most private way to use it. Write, pick ChatGPT, Claude or Grok, and read the answer with your data restored. Answers keep their lists, headings and tables. Switch assistants mid-conversation, copy answers with one click, and find this session's chats in the left sidebar (deleted when the browser closes). | <img src="docs/assets/workspace.png" width="420" alt="workspace"> |
+| **limenn bar**: appears at the top of chatgpt.com, claude.ai and grok.com. Type there instead of the site's own box and press **Send safely**. Drag it by its dots, click the `[−]` logo to minimize it. Files the AI makes are listed under **Outputs**: **Rehydrate** saves a copy with your real data (Word, Excel, PowerPoint; PDFs as a simple text copy). | <img src="docs/assets/bar.png" width="420" alt="limenn bar on claude.ai with an output file to rehydrate"> |
 | **side panel**: click the toolbar icon to see what was found and exactly what the AI received, and to link a **document folder**. PDFs, Word, Excel, PowerPoint, e-mails and scans are prepared ahead of time, so attaching them is instant. | <img src="docs/assets/sidepanel.png" width="260" alt="side panel"> |
+
+**Three protection modes**, the same switch in the bar and the workspace:
+
+| 🔓 Off | 🔒 Review | 🛡 Protect |
+|---|---|---|
+| Sent unchanged; everything turns red | Cleaned, then shown to you before it is sent | Cleaned and sent right away |
 
 **Your own protected list.** Click any word in your message, in *what ChatGPT saw* or in the side panel, and limenn replaces it from then on, in every message and file. Grow the selection with ‹ › to protect a whole phrase. For IDs it offers the value's shape instead: click `EMP-20431` and choose *everything shaped like* `EMP-#####` (`#` digit, `A` letter, `*` any characters inside a word, e.g. `*@acme.ch`). Manage the list, try it on a text, and export or import it under **Settings**. It is stored only in this browser.
 

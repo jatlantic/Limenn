@@ -13,6 +13,8 @@ export const claude: SiteAdapter = {
     assistantMessage: ['[data-testid="assistant-message"]', '[data-is-streaming]', '.font-claude-response'],
     answerBody: '.standard-markdown, .progressive-markdown',
     userMessage: '[data-testid="user-message"]',
+    // File cards in the chat: an icon button labelled "Download <file title>" (checked on claude.ai, Nov 2026).
+    outputDownload: 'button[aria-label^="Download "]',
   },
   isStreaming: (el) => (el.closest('[data-is-streaming]') ?? el).getAttribute('data-is-streaming') !== 'false',
 };

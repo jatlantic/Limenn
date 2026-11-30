@@ -164,6 +164,7 @@ export function detectIds(text: string): Entity[] {
   for (const m of text.matchAll(LABELLED_ID)) {
     const code = stripCode(m[1]);
     if ((code.match(/\d/g) ?? []).length < 3 || /^(?:19|20)\d{2}$/.test(code)) continue; // too short, or just a year
+    if (/^[-+]?\d[\d' ]*[.,]\d{1,2}$/.test(code)) continue; // an amount after a label: "Insurance 1057.76" in a ledger
     if (/^756[.\s]?\d{4}/.test(code) || /^[A-Z]{2}\d{2}[\s]?[A-Z0-9]{4}/.test(code)) continue; // AHV / IBAN have their own rules
     const start = m.index! + m[0].lastIndexOf(m[1]);
     if (isCase(start, start + code.length)) continue;

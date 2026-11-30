@@ -13,6 +13,18 @@ Work through the phases in order. Each case has an ID, steps and a pass conditio
 - **Do not** push, tag, publish, edit releases or file issues. Only write to `test-agent/runs/`.
 - Write findings in neutral terms. Evidence (screenshots, request excerpts) may contain fixture data only.
 
+## Browser matrix: every suite runs in Chrome AND Firefox
+
+**Each test suite below (sections 1–6 and every suite in section 4) has to be run twice: once in Chrome, once in Firefox.** A suite only passes when it passes in both. Record the result per browser: `Result Chrome | Result Firefox`.
+
+| Browser | Build under test | Notes |
+|---|---|---|
+| Chrome (latest stable; via CloakBrowser Chromium) | `limenn-chrome.zip` | Side panel. Document vault available (beta). |
+| Firefox (latest stable) | `limenn-firefox.zip` (temporary add-on) | Sidebar instead of side panel. No document vault: vault cases are *N/A* by design, but check the vault UI is hidden. |
+| Firefox lite (optional third pass) | `limenn-firefox-lite-<version>.zip` | No second detector (`gliner-web-q8.onnx`): detection cases may find fewer values, but the leak guard must still hold back what it misses. |
+
+A case that only applies to one browser says so in its row. Everything else is expected to behave the same in both; a difference between the browsers is itself a finding.
+
 ## 1. Get the release
 
 | ID | Steps | Pass |
@@ -20,7 +32,7 @@ Work through the phases in order. Each case has an ID, steps and a pass conditio
 | REL-01 | `gh release view --json tagName,isDraft,isLatest,assets` | Latest is not a draft. Assets: `limenn-chrome.zip`, `limenn-firefox.zip`, `limenn-firefox-lite-<version>.zip` |
 | REL-02 | Download into a new empty folder `test-agent/runs/<date>/release/` and unzip each zip into its own subfolder | All three unzip without errors |
 | REL-03 | Compare `manifest.json` `version` in each zip with the tag (`v1.2.1` → `1.2.1`) and `package.json` at that tag | All equal |
-| REL-04 | Check the zip root holds `manifest.json`, `LICENSE`, `DISCLAIMER.md`, `PRIVACY.md`, `THIRD_PARTY_NOTICES.md`, `licenses/` (Apache-2.0, AFL-3.0, MIT, BSD-2-Clause, OFL-1.1) | All present |
+| REL-04 | Check the zip root holds `manifest.json`, `LICENSE`, `DISCLAIMER.md`, `PRIVACY.md`, `THIRD_PARTY_NOTICES.md`, `licenses/` (Apache-2.0, AFL-3.0, MIT, BSD-2-Clause, OFL-1.1, Zlib, 0BSD) | All present |
 | REL-05 | Check the models: `models/gliner-web-q8.onnx` (full builds only), `models/Xenova/distilbert-base-multilingual-cased-ner-hrl/onnx/model_quantized.onnx`, `models/tessdata_best/{eng,deu,fra,ita}.traineddata`. Compare SHA-256 with `models/models.lock.json` at the tag | Present, hashes match. Lite zip has no `gliner-web-q8.onnx` and is under 200 MB |
 | REL-06 | `gh release view models-v1 --json assets` | `gliner-web-q8.onnx` ships with `LICENSE-Apache-2.0.txt` and `NOTICE.txt` (*Minor* if missing) |
 | REL-07 | Grep the unzipped Chrome build for `fetch(`/`XMLHttpRequest` targets and the manifest CSP | Extension pages have `connect-src 'self' blob: data:` (no remote hosts) |
@@ -54,11 +66,13 @@ LIMENN_EXT=<unzipped chrome folder> npm run e2e -- --workspace --site=chatgpt
 | E2E-03 | The answer shown in the workspace has the real values restored, no leftover `[TYPE-n]` that was in the vault |
 | E2E-04 | Screenshots in `.cache/e2e` (or `$E2E_OUT`) copied into the run folder |
 
+The e2e script drives Chromium only. In Firefox, run the same four flows by hand (workspace → Claude with `sample_prompt.txt`, `--no-send` equivalent with Review first on, `rent_letter.txt`, ChatGPT) and check E2E-01…03 the same way.
+
 The bar flow (`npm run e2e` without `--workspace`) cannot see into the closed shadow root and is expected to time out; cover it manually in section 4.
 
 ## 4. Functional cases
 
-P1 blocks a release; P2 needs a logged defect and a decision. Run P1 on Chrome and Firefox, P2 on Chrome.
+P1 blocks a release; P2 needs a logged defect and a decision. Run every suite in Chrome and in Firefox (see *Browser matrix*).
 
 ### Workspace
 
@@ -68,12 +82,15 @@ P1 blocks a release; P2 needs a logged defect and a decision. Run P1 on Chrome a
 | WS-02 | Same on ChatGPT and Grok while logged out | Clear "log in" message; nothing is sent unprotected | P1 |
 | WS-03 | Switch assistant mid-conversation, follow-up using the same name | Same placeholder (`[PERSON-1]`) reused; answer restored | P1 |
 | WS-04 | Attach `sample_contract.pdf`, send | 17 must-redact values removed, 4 legal terms kept; upload is named `document-1.redacted.txt` | P1 |
-| WS-05 | After sending, watch the answer area | After limenn's steps finish, an animated "… is working on it" indicator with the note that limenn's part is done is shown until the answer arrives; while streaming the header shows "writing" | P1 |
+| WS-05 | After sending, read the turn | Exactly two lines: "● Limenn is done. Local cleanup complete. N values protected. [what <AI> saw]", then "••• <AI> is working on it" until the answer arrives. No other status text | P1 |
 | WS-06 | Copy an answer with the copy button, paste into an editor | Real values, no placeholders | P2 |
 | WS-07 | Send 2 messages, *new chat*, open *history*, *clear history now* | Old chat listed; clearing empties it | P2 |
 | WS-08 | Restart the browser, open history | Empty | P1 |
-| WS-09 | Header: click **details**, then **history**, then **details**, **details**, **history**, **history** | Side panel and history take turns: opening one closes the other; clicking the open one again closes it | P2 |
-| WS-10 | *details* link on an older message | Panel opens on that message; history closes | P2 |
+| WS-09 | Left sidebar: **New chat**, send a message, **New chat** again, click the first chat; hide the sidebar with its icon and reload | New chat on top; chats listed newest first, current one highlighted; clicking reopens it; hidden state is remembered on wide windows; on a narrow window it slides over the page | P2 |
+| WS-10 | Answer with bullets, a heading, a table and code | Shown with the same structure as on the site; real values highlighted inside lists and tables | P1 |
+| WS-11 | Workspace in **Review** (lock): send `sample_prompt.txt` | Nothing sent; turn shows "Review: this is what <AI> will see" with the cleaned text, **Send safely** and **don't send**; Send safely sends exactly that text | P1 |
+| WS-12 | Start in the workspace, continue in the limenn bar on the same chat tab (open <AI> with limenn), go back | The bar message appears in the workspace thread ("in the limenn bar on <AI>") with its answer | P1 |
+| WS-13 | Hit a site limit (e.g. ChatGPT free attachment limit) | The turn shows "<AI> says: “…”" with the site's own message instead of "send button stayed disabled" | P2 |
 
 ### limenn bar (chatgpt.com, chat.openai.com, claude.ai, grok.com)
 
@@ -81,10 +98,10 @@ P1 blocks a release; P2 needs a logged defect and a decision. Run P1 on Chrome a
 |---|---|---|---|
 | BAR-01 | Open each host, and one unrelated site | Bar on the 4 hosts only | P1 |
 | BAR-02 | Drag the bar; minimise to the pill and reopen | Moves, stays usable; site UI still works | P2 |
-| BAR-03 | Type `sample_prompt.txt` into the bar, **Review first** on, Enter | Cleaned text lands in the site's box, not sent | P1 |
-| BAR-04 | Same with Review first off; capture POST bodies to the host | Sent; zero must-redact hits (case-insensitive); answer restored in the page | P1 |
-| BAR-05 | During BAR-04, watch the bar footer | Badge `N protected` on one line; animated dots with "<AI> is working on it…", then "<AI> is writing…", then "<AI> only saw placeholders · Show raw" | P1 |
-| BAR-06 | Click **Show raw** / **Show restored** | Answer switches between placeholders and real values | P2 |
+| BAR-03 | Switch the 3-position switch to **Review** (lock), type `sample_prompt.txt` into the bar, Enter | Cleaned text lands in the site's box, not sent; "Send to <AI>" appears | P1 |
+| BAR-04 | Same in **Protect** (shield); capture POST bodies to the host | Sent; zero must-redact hits (case-insensitive); answer restored in the page | P1 |
+| BAR-05 | During BAR-04, watch the bar footer | Only the badge `N protected` on one line, with "••• <AI> is working on it" while waiting; nothing else (no "only saw placeholders", no Show raw) | P1 |
+| BAR-06 | Click the `[−]` logo; then the pill; drag the bar by the dots and the word "limenn" | Logo minimizes; pill reopens it; dragging still works; there is no separate minimize button | P2 |
 | BAR-07 | Bar footer at window widths 800 and 1400 px | No text wraps onto two lines; nothing overlaps | P2 |
 | BAR-08 | Click **Details ↗**, then again | Opens the side panel, then closes it | P2 |
 | BAR-09 | Attach the PDF in the bar and send | Chip shown; neutral upload name; no PII in the request | P1 |
@@ -122,20 +139,73 @@ P1 blocks a release; P2 needs a logged defect and a decision. Run P1 on Chrome a
 | SET-03 | Money amounts: all, then context only | Matches the setting | P2 |
 | SET-04 | *Remember the placeholder vault* on, restart, reopen old answer | Restores; with it off, does not | P1 |
 | SET-05 | Settings → About and side panel footer | Show the release version | P2 |
-| SW-01 | Protect off in the workspace | Bar and panel switch off too; text sent as typed, clearly labelled | P1 |
-| SW-02 | Protect back on, send | Redaction resumes everywhere | P1 |
+| SW-01 | Switch to **Off** (open lock) in the workspace | Bar and panel switch to Off too; whole composer turns red; button reads "Send unprotected"; no pop-up covers the attachments; text sent as typed | P1 |
+| SW-02 | Switch back to **Protect**, send | Redaction resumes everywhere; button reads "Send safely" | P1 |
 
 ### Files and document vault
 
 | ID | Steps | Pass | Pri |
 |---|---|---|---|
-| DOC-01 | Build extra fixtures (`npm run fixtures`) and attach `.docx .xlsx .pptx .odt .ods .odp .rtf .html .eml .txt` | Text extracted; names, emails, IBANs redacted | P1 |
-| DOC-02 | Scanned PDF without text layer and a `.png` scan | OCR runs locally with progress; PII redacted | P1 |
-| DOC-03 | Empty PDF, password-protected PDF | Clear message; nothing sent empty or unredacted | P2 |
-| DOC-04 | Attach only a PDF, empty message | "(no message, document only)"; document sent cleaned | P1 |
-| DOC-05 | File named `Lukas_Brunner_contract.pdf` | Uploaded as `document-1.redacted.txt`; real name in no request | P1 |
+| DOC-01 | Attach each input document from the *Document scenarios* suite (D-IN) | See that suite | P1 |
+| DOC-02 | Empty PDF, password-protected PDF | Clear message; nothing sent empty or unredacted | P2 |
+| DOC-03 | Attach only a PDF, empty message | "(no message, document only)"; document sent cleaned | P1 |
+| DOC-04 | File named `Lukas_Brunner_contract.pdf` | Uploaded as `document-1.redacted.txt`; real name in no request | P1 |
 | DV-01 | Chrome, vault beta on: link a folder with the fixtures | Documents prepared; attach from vault is instant | P2 |
 | DV-02 | Firefox | Vault hidden; manual attach works | P2 |
+
+### Document scenarios (input documents × requested output documents)
+
+Run this whole suite in Chrome **and** Firefox, from the workspace and from the bar, on every logged-in site.
+
+**Prepare the documents first.** Only `fixtures/sample_contract.pdf` exists as a file. Build the rest yourself in `test-agent/runs/<date>/docs/`, filling each with the synthetic text of `fixtures/sample_prompt.txt` (German content: `fixtures/rent_letter.txt`). Use python-docx / openpyxl / python-pptx, or LibreOffice `soffice --headless --convert-to`. Each document must contain at least: a full name, an e-mail, a phone number, an IBAN, an AHV number, a street address, and the must-keep phrases. Never use real data.
+
+#### D-IN: input documents (attach, send, check what the AI received)
+
+For every row: attach the file with the paperclip, add the prompt *"Summarise this document in 5 bullet points."*, send. **Pass for every row:** every must-redact value from the source text is a placeholder in what was sent (side panel → what the AI saw, and the captured request); must-keep phrases unchanged; upload named `document-N.redacted.txt` (no original file name in any request); the answer shows the real values again.
+
+| ID | Input | How to make it | Extra pass condition | Pri |
+|---|---|---|---|---|
+| D-IN-01 | PDF with text layer | `fixtures/sample_contract.pdf` | 17 must-redact values from `expected.json` | P1 |
+| D-IN-02 | PDF scan (image only, no text layer) | Render the contract page to an image, save as PDF | OCR progress shown; values redacted | P1 |
+| D-IN-03 | Image scans `.png`, `.jpg` (also one `.tif`, `.webp`) | Screenshot of the prompt text | OCR runs locally; values redacted | P1 |
+| D-IN-04 | Word `.docx` | Prompt text, with one table holding name / IBAN / phone | Table cells redacted | P1 |
+| D-IN-05 | Excel `.xlsx` (and one `.xlsm`) | Sheet with columns Name, E-mail, IBAN, Salary; 5 rows | Every cell with PII redacted; numbers without PII kept | P1 |
+| D-IN-06 | PowerPoint `.pptx` | 3 slides, PII in title, body and speaker notes | All three places redacted | P1 |
+| D-IN-07 | OpenDocument `.odt`, `.ods`, `.odp` | Convert D-IN-04/05/06 with LibreOffice | Same as their Office versions | P2 |
+| D-IN-08 | E-mail `.eml` | From/To/Cc headers with names and addresses, body with the prompt text | Header names and addresses redacted; body redacted | P1 |
+| D-IN-09 | `.rtf`, `.html` | Convert the `.docx` | Text extracted and redacted; no HTML tags leak into the text | P2 |
+| D-IN-10 | Plain text `.txt`, `.md`, `.csv`, `.json`, `.xml` | Prompt text; CSV/JSON as the D-IN-05 table | Every field with PII redacted; structure kept | P1 |
+| D-IN-11 | German letter | `fixtures/rent_letter.txt` as `.docx` | Case refs → `[CASE-REF-n]`, address one `[ADDRESS-n]`, amounts kept (see `expected.json`) | P1 |
+| D-IN-12 | Several files at once | D-IN-01 + D-IN-05 + D-IN-08 in one message | All cleaned; same person gets the same placeholder in every file and the prompt | P1 |
+| D-IN-13 | Unsupported type | A `.zip` or `.exe` | Clear refusal; nothing uploaded | P2 |
+| D-IN-14 | Large file | 20+ page PDF, 1000-row `.xlsx` | Completes with progress; page stays responsive; time recorded | P2 |
+
+#### D-OUT: requested output documents (ask the AI for a file, bring it back)
+
+Attach the contract (D-IN-01) and ask for a document. The AI only knows placeholders, so the file it makes contains `[PERSON-1]` etc. Download the file from the chat site's tab (the workspace drives that tab in the background; open it to download). Then attach or drop that file into the **workspace** with the paperclip.
+
+| ID | Ask the AI for | Expected | Pri |
+|---|---|---|---|
+| D-OUT-01 | *"Write a termination letter to this employee as a Word document (.docx)."* | In the bar, **Outputs from <AI>** lists the file; **Rehydrate** downloads a copy with every placeholder replaced by the real value and reports how many. Attaching/dropping the downloaded `.docx` in the workspace does the same | P1 |
+| D-OUT-02 | *"Make an Excel sheet (.xlsx) listing every person, address and IBAN in the contract."* | Restored `.xlsx`; each cell holds the real value; numbers stay numbers | P1 |
+| D-OUT-03 | *"Make a 3-slide PowerPoint (.pptx) summarising the case."* | Restored `.pptx`, including speaker notes | P1 |
+| D-OUT-04 | Same as D-OUT-01 but OpenDocument (`.odt`) | Restored like `.docx` | P2 |
+| D-OUT-05 | *"Export it as a PDF."* | **Rehydrate** (bar) or dropping it in the workspace saves "<name> (limenn copy).pdf": text only, real values filled in, first line says the layout is not kept | P1 |
+| D-OUT-06 | *"Give me a CSV / Markdown table"* in the chat answer | The table in the answer shows real values (text restore); copying it gives real values | P1 |
+| D-OUT-07 | *"Write it as a code block / JSON"* | Real values restored inside the code block | P2 |
+| D-OUT-08 | Restore in a new conversation: clear the vault / start a new chat, then drop the D-OUT-01 file | Not restored; message says the placeholders belong to another conversation; no wrong values filled in | P1 |
+| D-OUT-09 | Unknown placeholders: edit D-OUT-01's file and add `[PERSON-99]` | Known ones restored; `[PERSON-99]` left visible and reported as unknown | P2 |
+| D-OUT-10 | Send the restored file from D-OUT-01 back to the AI as input | It is cleaned again like any input (D-IN-04 pass condition) | P1 |
+
+#### D-MIX: end-to-end scenarios
+
+| ID | Scenario | Pass | Pri |
+|---|---|---|---|
+| D-MIX-01 | `.eml` in → ask for a reply as `.docx` → restore | Reply addressed to the real person with the real address | P1 |
+| D-MIX-02 | `.xlsx` payroll in → ask for a summary `.pptx` → restore | Slides show real names; salaries correct | P1 |
+| D-MIX-03 | Scanned PDF in → ask for a cleaned-up `.docx` transcript → restore | Transcript has real values; OCR errors noted, not counted as leaks | P2 |
+| D-MIX-04 | Contract PDF in on ChatGPT → switch to Claude mid-conversation → ask for `.docx` | Same placeholders across both; file restores | P1 |
+| D-MIX-05 | Bar on the site instead of the workspace: attach D-IN-04, ask for `.docx`, download, drop into the workspace | Restores (the bar and workspace share the vault) | P1 |
 
 ### Leak guard
 
@@ -147,6 +217,7 @@ P1 blocks a release; P2 needs a logged defect and a decision. Run P1 on Chrome a
 | LG-04 | `invoice total 12'480.50`, `in 2026 we grew` | Low-severity amount flag only; no long-number flag for the year | P2 |
 | LG-05 | Trigger LG-01 in the workspace → *check it* → *protect* → *clean again & send* | Context shown; value becomes a placeholder; sent without a new warning | P1 |
 | LG-06 | *send anyway* vs *don't send* | First sends as shown; second sends nothing, keeps the draft | P1 |
+| LG-07 | Spreadsheet with amounts like `1057.76` next to "Insurance"; the words "email", "exports", "Water Recovery Review", "Venmo", "Zelle" in a prompt | None of them replaced; names and IBANs in the same text still are | P1 |
 
 ### Restore and edge cases
 
@@ -162,7 +233,7 @@ P1 blocks a release; P2 needs a logged defect and a decision. Run P1 on Chrome a
 
 | ID | Steps | Pass | Pri |
 |---|---|---|---|
-| PRV-01 | Record all requests from the service worker, offscreen page, side panel and workspace during WS-01 and DOC-02 | None leave the device | P1 |
+| PRV-01 | Record all requests from the service worker, offscreen page, side panel and workspace during WS-01 and D-IN-02 | None leave the device | P1 |
 | PRV-02 | Search all POST bodies to the chat hosts for every must-redact value, case-insensitive | Zero hits | P1 |
 | PRV-03 | Inspect `chrome.storage.session` / `.local` after WS-01 | Mapping and history in session only (unless *Remember vault* is on); lists in local | P1 |
 | PRV-04 | Remove the extension, reinstall | Settings, lists and mapping gone | P2 |
@@ -187,7 +258,7 @@ Write `test-agent/runs/<YYYY-MM-DD>-v<version>/report.md` with:
 
 1. Header: release tag, asset SHA-256s, browser + version, OS, date, which sites were logged in.
 2. Summary: P1 pass/total, P2 pass/total, number of Critical/Major/Minor findings, and a one-line verdict (*release OK* / *not OK*).
-3. Table of every case: `ID | Result (Pass/Fail/Blocked/N/A) | Note`.
+3. Table of every case: `ID | Chrome | Firefox | Note` (each Pass / Fail / Blocked / N/A).
 4. One section per failure: case ID, steps, expected, actual, evidence file names (in the same folder), suggested severity, and the likely source file if known.
 
-Exit criteria for *release OK*: no Critical, all P1 pass on Chrome and Firefox (or Blocked only for a missing login, stated), PRV-02 zero hits on every logged-in site.
+Exit criteria for *release OK*: no Critical, every suite run in both browsers, all P1 pass on Chrome and Firefox (or Blocked only for a missing login, stated), PRV-02 zero hits on every logged-in site.

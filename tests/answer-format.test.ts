@@ -1,0 +1,19 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest';
+import { captureTree, renderTree, treeText } from '../src/shared/answer-format';
+
+describe('answer structure', () => {
+  it('keeps lists, headings, tables and code, drops site buttons, rebuilds without injecting HTML', () => {
+    const src = document.createElement('div');
+    src.innerHTML = '<h2>Plan</h2><p>Write to <strong>Lukas</strong>:</p><ul><li>one</li><li>two &lt;img src=x onerror=alert(1)&gt;</li></ul><table><tbody><tr><th>Name</th></tr><tr><td>[PERSON-1]</td></tr></tbody></table><pre><code>x = 1</code></pre><button>Copy</button>';
+    const tree = captureTree(src, (s) => s.replace('Lukas', '[PERSON-1]'));
+    expect(treeText(tree)).toBe('PlanWrite to [PERSON-1]:onetwo <img src=x onerror=alert(1)>Name[PERSON-1]x = 1');
+    const out = document.createElement('div');
+    renderTree(tree, out, (s, into) => into.appendChild(document.createTextNode(s)));
+    expect(out.querySelectorAll('li').length).toBe(2);
+    expect(out.querySelector('h2')?.textContent).toBe('Plan');
+    expect(out.querySelector('td')?.textContent).toBe('[PERSON-1]');
+    expect(out.querySelector('img')).toBeNull();
+    expect(out.querySelector('button')).toBeNull();
+  });
+});

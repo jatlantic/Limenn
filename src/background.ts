@@ -205,7 +205,7 @@ const titleOf = (input: JobInput) =>
   (input.prompt.trim().split('\n')[0] || input.files.map((f) => f.name).join(', ') || 'Untitled').slice(0, 80);
 
 /** What the Limenn bar (content script on the chat site) may ask for; everything else is for extension pages only. */
-const CONTENT_MESSAGES = new Set(['limenn:clean', 'limenn:status', 'limenn:answer', 'limenn:answer-status', 'limenn:wake', 'limenn:warm', 'limenn:open-panel', 'limenn:workspace:open', 'limenn:vault:get']);
+const CONTENT_MESSAGES = new Set(['limenn:restore-file', 'limenn:clean', 'limenn:status', 'limenn:answer', 'limenn:answer-status', 'limenn:wake', 'limenn:warm', 'limenn:open-panel', 'limenn:workspace:open', 'limenn:vault:get']);
 const ENGINE_URL = chrome.runtime.getURL('engine.html');
 const WORKSPACE_URL = chrome.runtime.getURL('workspace.html');
 
@@ -283,7 +283,7 @@ async function cleanedJob(jobId: string): Promise<JobState | undefined> {
 /** Tell the workspace what the send is doing right now (shown under the message). */
 const wsStep = (jobId: string, step: string) => chrome.runtime.sendMessage({ type: 'limenn:ws-step', jobId, step }).catch(() => {});
 
-async function workspaceSend(msg: { input?: JobInput; reuseInput?: boolean; skipGuard?: boolean; site: SiteAdapter['id']; newChat?: boolean; jobId: string; displayPrompt?: string; unprotected?: boolean }, windowId?: number, workspaceTabId?: number): Promise<JobState> {
+async function workspaceSend(msg: { input?: JobInput; reuseInput?: boolean; skipGuard?: boolean; review?: boolean; site: SiteAdapter['id']; newChat?: boolean; jobId: string; displayPrompt?: string; unprotected?: boolean }, windowId?: number, workspaceTabId?: number): Promise<JobState> {
   const input = msg.reuseInput ? await storedInput(msg.jobId) : msg.input!;
   const tabId = await workspaceTab(msg.site, !!msg.newChat, windowId);
   const job: JobState = {
@@ -306,6 +306,8 @@ async function workspaceSend(msg: { input?: JobInput; reuseInput?: boolean; skip
   if (cleaned.status === 'error') return cleaned;
   // Leak guard: never send automatically when something risky is still in the cleaned text.
   if (!msg.skipGuard && !cleaned.unprotected && cleaned.items.some((i) => i.risks?.some((r) => r.severity === 'high'))) return { ...cleaned, status: 'cleaned' };
+  // Review mode: show the cleaned text in the workspace first; "Send safely" there sends it (skipGuard + reuseInput).
+  if (msg.review && !msg.skipGuard && !cleaned.unprotected) return { ...cleaned, status: 'cleaned' };
   const urlBefore = (await chrome.tabs.get(tabId).catch(() => undefined))?.url;
   // A hidden tab never finishes an upload (and ChatGPT turns long text into an upload too): for a message with documents
   // or long text, show the chat tab once while it is handed over, then come back. Announced in the workspace.
@@ -442,6 +444,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           sendResponse(r);
         }, (e: Error) => sendResponse({ ok: false, error: e.message }));
+      return true;
+
+    // A file the AI made (placeholders only) → a copy with the real values. Runs in the engine, which has pdf.js.
+    case 'limenn:restore-file':
+      (async () => {
+        await ensureEngine();
+        return chrome.runtime.sendMessage({ target: 'engine', type: 'restore-file', name: msg.name, b64: msg.b64, vault: await storedVault() });
+      })().then(sendResponse, (e: Error) => sendResponse({ ok: false, error: e.message }));
       return true;
 
     case 'limenn:workspace:send':

@@ -11,6 +11,7 @@
   </head>
   <body>
     <header class="ws-top">
+      <button id="history-btn" class="icon" aria-expanded="false" aria-controls="history" aria-label="Show chats" title="Show or hide your chats"></button>
       <div class="brand"><span class="wordmark">limenn</span><span id="logo"></span><span class="eyebrow tag">workspace</span></div>
       <div class="sites" role="tablist" aria-label="AI assistant">
         <button data-site="chatgpt" role="tab" title="Send your messages through ChatGPT">ChatGPT</button>
@@ -20,8 +21,6 @@
       <div class="ws-actions">
         <button id="open-site" class="btn ghost sm" title="Go to the chat site itself, with the Limenn bar open">open ChatGPT with limenn ↗</button>
         <button id="details-btn" class="btn sm" title="Open the side panel: what was found and exactly what the AI received">details</button>
-        <button id="history-btn" class="btn sm" aria-expanded="false" aria-controls="history" title="Everything asked in this browser session (deleted when the browser closes)">history</button>
-        <button id="new-chat" class="btn sm" title="Start a new conversation (the current one moves to history)">new chat</button>
       </div>
     </header>
 
@@ -44,23 +43,24 @@
           <input id="files" type="file" multiple hidden />
           <button id="attach" class="icon" aria-label="Attach files" title="Attach files (PDF, Word, Excel, PowerPoint, scans …). A Word, Excel or PowerPoint file the AI made comes back with your real data filled in."></button>
           <button id="vault" class="icon vault-btn" aria-label="Vault documents" title="Prepared documents from your vault folder"></button>
-          <span class="off-badge mono" id="off-badge" hidden>protection off · sent unchanged</span>
           <span class="hint mono" id="hint">⌘↵ to send</span>
-          <label class="toggle protect" title="Protection on or off (also switches the Limenn bar and the side panel)"><input type="checkbox" id="enabled" checked /> Protect</label>
-          <button id="send" class="send" title="Clean your message on this computer, then send it (⌘↵)">Send</button>
+          <span id="mode-slot"></span>
+          <button id="send" class="send" title="Clean your message on this computer, then send it (⌘↵)"><span id="send-label">Send safely</span></button>
         </div>
       </div>
       <p class="ws-fine mono">limenn catches most, not all, personal data · check “what the AI saw” for sensitive cases · not affiliated with OpenAI, Anthropic or xAI<br /><a href="#" id="ws-license">noncommercial use only, businesses need a license</a> · <a href="#" id="ws-feedback">feedback</a></p>
     </footer>
 
-    <aside id="history" class="history" hidden aria-label="History of this session">
+    <aside id="history" class="history" hidden aria-label="Your chats">
       <div class="history-head">
-        <h2>history</h2>
-        <button id="history-close" class="btn ghost sm" aria-label="Close" title="Close the history">close</button>
+        <button id="new-chat" class="btn sm new-chat" title="Start a new conversation">New chat</button>
+        <button id="history-close" class="icon" aria-label="Hide chats" title="Hide chats"></button>
       </div>
-      <p class="mono note">everything asked in this browser session, in the workspace and in the Limenn bar. it lives only in this browser's memory and is deleted when the browser closes.</p>
       <ol id="history-list" class="history-list"></ol>
-      <button id="history-clear" class="btn ghost sm danger" title="Delete the history of this session now">clear history now</button>
+      <div class="history-foot">
+        <p class="mono note">Chats live only in this browser's memory and are deleted when the browser closes.</p>
+        <button id="history-clear" class="btn ghost sm danger" title="Delete all chats of this session now">clear all chats</button>
+      </div>
     </aside>
 
     <div id="toast" class="toast" hidden></div>

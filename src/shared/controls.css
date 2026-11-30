@@ -24,3 +24,18 @@
 .toggle input:checked::after { transform: translateX(11px); }
 .toggle.protect input:not(:checked) { background: var(--red); }
 .toggle, .icon, .send { white-space: nowrap; }
+
+/* 3-position protection switch: off (open lock) · review (lock) · protect (shield). See src/shared/mode.ts. */
+.mode { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 99px; background: var(--accent-soft); flex: none; }
+.mode button { width: 28px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 99px; background: transparent; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s; }
+.mode button svg { width: 13px; height: 13px; }
+.mode button:hover { color: var(--accent); }
+.mode button[aria-checked='true'] { background: var(--accent); color: #fff; }
+.mode-label { font: 400 11px/1 var(--mono); letter-spacing: -0.2px; color: var(--accent); padding: 0 8px 0 4px; white-space: nowrap; }
+.mode[data-mode='off'] { background: var(--red-bg); }
+.mode[data-mode='off'] button[aria-checked='true'] { background: var(--red); }
+.mode[data-mode='off'] .mode-label { color: var(--red); }
+/* Protection off: everything in the composer turns red (bar: :host(.off), workspace: body.off). */
+.off .send { background: var(--red); }
+.off .icon, .off .chip, .off .hint { color: var(--red); }
+.off .chip { border-color: var(--red); }

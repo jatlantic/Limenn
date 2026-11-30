@@ -3,7 +3,7 @@
 import { protectedCount } from '../shared/compose';
 import { DOCVAULT_KEY, type DocVaultState, emptyDocVault, type JobFile, type JobState, type StepState } from '../shared/jobs';
 import { logoSvg } from '../shared/logo';
-import { ENABLED_KEY, SETTINGS_KEY } from '../shared/messages';
+import { SETTINGS_KEY } from '../shared/messages';
 import { loadSettings } from '../shared/storage';
 import type { Settings } from '../pii/types';
 import { SUPPORTED_EXT } from '../docvault/types';
@@ -11,6 +11,7 @@ import type { SiteAdapter } from './adapters';
 import css from './overlay.css';
 import controls from '../shared/controls.css';
 import { ICON } from '../shared/icons';
+import { bindModeSwitch, type Mode, modeSwitchHtml, sendLabel } from '../shared/mode';
 
 type Deliver = (job: JobState, send: boolean) => Promise<void>;
 type ClickSend = (jobId: string) => Promise<void>;
@@ -52,15 +53,14 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
   root.innerHTML = `<style>${controls}${css}</style>
     <div class="shell" part="shell">
       <div class="bar">
-        <div class="brand handle" title="Drag anywhere on the bar to move it · double-click to reset"><span class="grip" aria-hidden="true">⠿</span><span class="word">limenn</span>${logoSvg(13, 'limenn-g1')}</div>
+        <div class="brand"><span class="handle" title="Drag to move the bar · double-click to reset"><span class="grip" aria-hidden="true">⠿</span><span class="word">limenn</span></span><button class="logo-min" title="Minimize the bar" aria-label="Minimize the bar">${logoSvg(13, 'limenn-g1')}</button></div>
         <div class="divider"></div>
         <textarea rows="1" placeholder="Ask ${L} privately — personal data never leaves your browser"></textarea>
         <span class="off-note">Protection is off. Type in ${L}'s own box as usual; nothing is changed.</span>
         <input type="file" multiple accept="${SUPPORTED_EXT.join(',')},application/pdf,text/*,image/*" hidden />
         <button class="icon vault-btn" title="Prepared documents from your vault folder" aria-label="Vault documents" aria-expanded="false">${ICON.vault}<span class="n" hidden></span></button>
         <button class="icon attach" title="Attach PDF or text file" aria-label="Attach file">${ICON.clip}</button>
-        <button class="icon minimize" title="Minimize" aria-label="Minimize">${ICON.min}</button>
-        <button class="send" aria-label="Clean and send" title="Remove personal data on this computer, then put the cleaned text into the chat (Enter)">Send ${ICON.send}</button>
+        <button class="send" aria-label="Clean and send" title="Remove personal data on this computer, then put the cleaned text into the chat (Enter)"><span class="send-label">Send safely</span> ${ICON.send}</button>
       </div>
       <div class="chips" hidden></div>
       <div class="vault-pop" hidden>
@@ -68,13 +68,18 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
         <div class="vault-list" role="listbox" aria-multiselectable="true"></div>
         <div class="vault-foot"><span class="vault-status"></span><span class="spacer"></span><button class="link vault-manage" title="Link or manage your document folder in the side panel">Manage vault ↗</button></div>
       </div>
+      <div class="outputs" hidden>
+        <div class="outputs-head"><span class="outputs-title">Outputs from ${L}</span><span class="spacer"></span><button class="link rehydrate-pick" title="Pick a file ${L} made (Word, Excel, PowerPoint or PDF) and get a copy with your real data">Rehydrate a file…</button></div>
+        <div class="outputs-list"></div>
+        <div class="outputs-status" hidden></div>
+        <input type="file" class="rehydrate-input" accept=".docx,.docm,.dotx,.xlsx,.xlsm,.xltx,.pptx,.pptm,.odt,.ods,.odp,.pdf" hidden />
+      </div>
       <div class="foot">
         <div class="idle-info"></div>
         <div class="steps" hidden></div>
         <div class="summary" hidden></div>
         <span class="spacer"></span>
-        <label class="toggle" title="Show the cleaned prompt in ${L}'s composer and let you review before sending"><input type="checkbox" class="review" /> Review first</label>
-        <label class="toggle protect" title="Switch Limenn's protection on or off (all tabs)"><input type="checkbox" class="enabled" checked /> Protect</label>
+        ${modeSwitchHtml()}
         <button class="link workspace" title="Write and read in Limenn's own tab">Workspace ↗</button>
         <button class="link details" title="Open the side panel: what was found and exactly what the AI received">Details ↗</button>
       </div>
@@ -91,9 +96,7 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
   const steps = $('.steps');
   const summary = $('.summary');
   const idleInfo = $('.idle-info');
-  const review = $<HTMLInputElement>('.review');
   const pill = $('.pill');
-  const enabled = $<HTMLInputElement>('.enabled');
 
   let files: File[] = [];
   /** Prepared vault documents picked for the next message. */
@@ -109,19 +112,15 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
   let ai: { jobId: string; phase: 'waiting' | 'writing' | 'done' } | null = null;
   /** Job whose cleaned prompt sits in the site's composer waiting for the user's review. */
   let reviewingId: string | null = null;
-  review.checked = store.get('review') === '1';
-
-  // ---- protection on/off (shared by all tabs and the side panel) ----
-  const setEnabled = (on: boolean) => {
-    enabled.checked = on;
-    host.classList.toggle('off', !on);
-    if (!on) setVaultOpen(false);
-  };
-  chrome.storage.local.get(ENABLED_KEY).then((r) => setEnabled(r[ENABLED_KEY] !== false));
-  chrome.storage.onChanged.addListener((c, area) => {
-    if (area === 'local' && c[ENABLED_KEY]) setEnabled(c[ENABLED_KEY].newValue !== false);
+  // ---- protection mode: off · review · protect (shared by all tabs, the workspace and the side panel) ----
+  let mode: Mode = 'protect';
+  bindModeSwitch($('.mode'), (m) => {
+    mode = m;
+    host.classList.toggle('off', m === 'off');
+    shell.classList.toggle('off', m === 'off');
+    $('.send-label').textContent = sendLabel(m);
+    if (m === 'off') setVaultOpen(false);
   });
-  enabled.addEventListener('change', () => chrome.storage.local.set({ [ENABLED_KEY]: enabled.checked }));
 
   // ---- layout helpers ----
   const grow = () => {
@@ -254,10 +253,10 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
     } else if (job.status === 'sent') {
       const phase = ai?.jobId === job.id ? ai.phase : 'done';
       if (phase !== 'done') {
-        summary.innerHTML = `<span class="badge">${n} protected</span><span class="ai-busy" title="Limenn is done; ${L} is working on the answer"><i></i><i></i><i></i></span><span class="txt" title="Limenn's part is done; the wait is on ${L}'s side">${phase === 'waiting' ? `${L} is working on it…` : `${L} is writing…`}</span>`;
+        summary.innerHTML = `<span class="badge">${n} protected</span><span class="ai-busy" title="Limenn is done; ${L} is working on the answer"><i></i><i></i><i></i></span><span class="txt" title="Limenn's part is done; the wait is on ${L}'s side">${L} is working on it</span>`;
         return;
       }
-      summary.innerHTML = `<span class="badge">${n} protected</span><span class="txt" title="Highlighted values in the answer were filled in by Limenn, on your device">${L} only saw <span class="restored-note">placeholders</span></span><button class="link raw-toggle" title="Switch between your real data and the placeholders ${L} saw and wrote">${raw ? 'Show restored' : 'Show raw'}</button>`;
+      summary.innerHTML = `<span class="badge" title="${L} only saw placeholders; the answer shows your real data again, filled in on this computer">${n} protected</span>`;
     }
   }
 
@@ -325,9 +324,90 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
     });
   }
 
+  // ---- Outputs: files the AI made, refilled with the real values ("rehydrate") ----
+  const outputs = $('.outputs');
+  const outList = $('.outputs-list');
+  const outStatus = $('.outputs-status');
+  const OUTPUT_SEL = site.selectors.outputDownload ?? 'button[aria-label^="Download "], a[download]';
+  /** Set while we press the site's own download button: its file is caught and refilled instead of saved as is. */
+  let armed: { label: string; until: number } | null = null;
+  const outputLabel = (el: Element) => (el.getAttribute('aria-label') ?? el.getAttribute('download') ?? el.textContent ?? '').replace(/^Download\s*/i, '').trim();
+  const outputButtons = () => [...document.querySelectorAll<HTMLElement>(OUTPUT_SEL)].filter((b) => outputLabel(b));
+  let lastOutputs = '';
+  function scanOutputs() {
+    const labels = [...new Set(outputButtons().map(outputLabel))];
+    const key = labels.join('\n');
+    if (key === lastOutputs) return;
+    lastOutputs = key;
+    outputs.hidden = !labels.length && outStatus.hidden;
+    outList.innerHTML = labels.map((l, i) => `<div class="output-item">${ICON.file}<span class="nm" title="${esc(l)}">${esc(l)}</span><button class="primary-sm rehydrate" data-i="${i}" title="Download a copy of this file with your real data filled in (on this computer)">Rehydrate</button></div>`).join('');
+  }
+  setInterval(() => !shell.hidden && scanOutputs(), 2000);
+  const showOutStatus = (text: string, error = false) => {
+    outStatus.hidden = false;
+    outStatus.className = `outputs-status${error ? ' err' : ''}`;
+    outStatus.textContent = text;
+    outputs.hidden = false;
+  };
+  const b64 = (bytes: Uint8Array) => {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  };
+  async function rehydrate(name: string, bytes: Uint8Array) {
+    showOutStatus(`Filling in your data: ${name}…`);
+    const r = await chrome.runtime.sendMessage({ type: 'limenn:restore-file', name, b64: b64(bytes) }).catch((e: Error) => ({ ok: false, error: e.message }));
+    if (!r?.ok) return showOutStatus(`${name}: ${r?.error ?? 'could not be filled in'}`, true);
+    if (!r.restored) return showOutStatus(`${name}: no placeholders from this conversation in it${r.unknown?.length ? ` (${r.unknown.slice(0, 3).join(', ')} belong to another one)` : ''}.`, true);
+    const out = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([out as BlobPart]));
+    const a = Object.assign(document.createElement('a'), { href: url, download: r.name });
+    a.dataset.limenn = '1';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    showOutStatus(`Saved ${r.name}: ${r.restored} value${r.restored === 1 ? '' : 's'} filled in${r.simple ? ' (simple text-only copy of the PDF)' : ''}${r.unknown?.length ? `, ${r.unknown.length} unknown placeholder${r.unknown.length === 1 ? '' : 's'} left` : ''}.`);
+  }
+  // The site saves a file by clicking a temporary <a download href="blob:…">: while armed, take its bytes instead.
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!armed || Date.now() > armed.until) return;
+      const a = (e.target as Element)?.closest?.('a[download]') as HTMLAnchorElement | null;
+      if (!a || a.dataset.limenn || !a.href) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const name = a.download || armed.label;
+      armed = null;
+      fetch(a.href)
+        .then((res) => res.arrayBuffer())
+        .then((buf) => rehydrate(name, new Uint8Array(buf)))
+        .catch((err: Error) => showOutStatus(`${name}: could not read the file (${err.message}). Download it and use "Rehydrate a file…".`, true));
+    },
+    true,
+  );
+  outList.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('.rehydrate');
+    if (!btn) return;
+    const label = [...new Set(outputButtons().map(outputLabel))][+btn.dataset.i!];
+    const site_btn = outputButtons().find((b) => outputLabel(b) === label);
+    if (!site_btn) return showOutStatus(`${label}: not found on the page any more.`, true);
+    armed = { label, until: Date.now() + 20_000 };
+    showOutStatus(`Getting ${label} from ${L}…`);
+    site_btn.click();
+    setTimeout(() => armed?.label === label && ((armed = null), showOutStatus(`${label}: ${L} did not hand over the file. Download it and use "Rehydrate a file…".`, true)), 20_000);
+  });
+  const rehydrateInput = $<HTMLInputElement>('.rehydrate-input');
+  $('.rehydrate-pick').addEventListener('click', () => rehydrateInput.click());
+  rehydrateInput.addEventListener('change', async () => {
+    for (const f of rehydrateInput.files ?? []) await rehydrate(f.name, new Uint8Array(await f.arrayBuffer()));
+    rehydrateInput.value = '';
+  });
+
   // ---- actions ----
   async function submit() {
-    if (busy || !enabled.checked) return;
+    if (busy || mode === 'off') return;
     const prompt = ta.value;
     if (!prompt.trim() && !files.length && !picked.length) return ta.focus();
     busy = true;
@@ -344,7 +424,7 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
       const jf: JobFile[] = await Promise.all(
         files.map(async (f) => ({ name: f.name, mime: f.type || (f.name.endsWith('.pdf') ? 'application/pdf' : 'text/plain'), data: await readB64(f) })),
       );
-      const res = await chrome.runtime.sendMessage({ type: 'limenn:clean', input: { prompt, files: jf, vaultDocs: picked }, autoSend: !review.checked });
+      const res = await chrome.runtime.sendMessage({ type: 'limenn:clean', input: { prompt, files: jf, vaultDocs: picked }, autoSend: mode !== 'review' });
       if (!res?.ok) throw new Error(res?.error ?? 'Cleaning failed');
       const job: JobState = res.job;
       if (job.status === 'error') throw new Error(job.error);
@@ -356,7 +436,7 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
       grow();
       // Leak guard: something risky is still in the cleaned text → never auto-send, let the user look first.
       const risky = job.items.flatMap((i) => i.risks ?? []).filter((r) => r.severity === 'high').length;
-      await finish(job, !review.checked && !risky);
+      await finish(job, mode !== 'review' && !risky);
     } catch (e) {
       renderJob({ ...(current ?? ({ items: [] } as unknown as JobState)), status: 'error', error: (e as Error).message });
     } finally {
@@ -468,10 +548,9 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
     renderVault();
   });
   $('.vault-manage').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'limenn:open-panel' }).catch(() => {}));
-  review.addEventListener('change', () => store.set('review', review.checked ? '1' : '0'));
   $('.workspace').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'limenn:workspace:open' }).catch(() => {}));
   $('.details').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'limenn:open-panel' }).catch(() => {}));
-  $('.minimize').addEventListener('click', () => setMin(true));
+  $('.logo-min').addEventListener('click', () => setMin(true));
   makeDraggable(shell);
   makeDraggable(pill, () => {
     setMin(false);
@@ -479,13 +558,6 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
     ta.focus();
   });
   summary.addEventListener('click', async (e) => {
-    if ((e.target as HTMLElement).classList.contains('raw-toggle')) {
-      raw = !raw;
-      setRaw(raw);
-      chrome.runtime.sendMessage({ type: 'limenn:raw-state', on: raw }).catch(() => {});
-      if (current) renderJob(current);
-      return;
-    }
     if (!(e.target as HTMLElement).classList.contains('send-now') || !current) return;
     reviewingId = null;
     await clickSend(current);

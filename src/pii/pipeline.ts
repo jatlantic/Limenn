@@ -6,7 +6,7 @@ import type { Classifier, ClassifierResult, Entity, EntityType, RuleInfo, Settin
 import { combineModels, DEFAULT_ENSEMBLE } from './ensemble';
 import { passesLowercaseNameGate, passesProperNounGate, retypeByShape } from './filters';
 import { detectKnown, type KnownValue } from './gazetteer';
-import { isProductLike, isPublicTerm } from './public-terms';
+import { isGenericPhrase, isProductLike, isPublicTerm } from './public-terms';
 import { Vault } from './vault';
 
 /** Allow-list comparison ignores case and trailing punctuation ("Claude." == "claude"). */
@@ -42,7 +42,7 @@ export const isDateLike = (s: string) =>
   !DURATION.test(s.trim()) && (/(?:19|20)\d{2}/.test(s) || /\d{1,2}[./-]\d{1,2}/.test(s) || (MONTH_WORD.test(s) && /\d/.test(s)) || /^(?:yesterday|today|tomorrow|gestern|heute|morgen|hier|demain|ieri|oggi|domani)$/i.test(s.trim()));
 
 /** A model (NER/Jev) hit that is a product, platform or public institution, not personal data. */
-const isPublic = (e: Entity) => (e.source === 'ner' || e.source === 'jev') && (isPublicTerm(e.text) || isProductLike(e.text));
+const isPublic = (e: Entity) => (e.source === 'ner' || e.source === 'jev') && (isPublicTerm(e.text) || isProductLike(e.text) || isGenericPhrase(e.text));
 
 /** NER spans sometimes include trailing punctuation ("Claude."). */
 function trimEntity(text: string, e: Entity): Entity {
@@ -233,6 +233,21 @@ export interface Detection {
  * The expensive part of redaction: regex, BERT and Jev. The result does not depend on the placeholder vault,
  * so it can be cached per document (Document Vault) and applied to any conversation later.
  */
+/**
+ * A model hit must look like its type: an e-mail has an @, a phone or ID enough digits. A plain decimal such as
+ * "1057.76" is an amount or measurement, never an ID ("1057.76" in a ledger used to become an account number).
+ */
+export function hasTypeShape(e: Pick<Entity, 'type' | 'text'>): boolean {
+  const t = e.text.trim();
+  if (e.type === 'EMAIL') return /\S@\S/.test(t);
+  if (/^[-+−]?\d[\d' ]*[.,]\d{1,2}$/.test(t)) return e.type === 'FINANCIAL';
+  const digits = t.replace(/\D/g, '').length;
+  if (e.type === 'PHONE') return digits >= 7;
+  if (e.type === 'IBAN') return /^[A-Z]{2}\d{2}/i.test(t.replace(/\s/g, '')) && digits >= 10;
+  if (e.type === 'ID_NUMBER' || e.type === 'NATIONAL_ID' || e.type === 'CREDIT_CARD') return digits >= 1 && t.replace(/[\s.-]/g, '').length >= 4;
+  return true;
+}
+
 export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): Promise<Detection> {
   const { settings } = opts;
   const allow = new Set([...(opts.allow ?? []), ...settings.allowList].map(allowKey));
@@ -255,7 +270,7 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
   // Numbers need a digit: the span model sometimes labels the words "customer account" as an account number.
   const NUMBER_TYPES = ['ID_NUMBER', 'IBAN', 'CREDIT_CARD', 'PHONE', 'NATIONAL_ID', 'POSTAL_CODE', 'CASE_REF', 'IP'];
   const keepModelHit = (e: Entity) =>
-    notAllowed(e) && !isPublic(e) && passesProperNounGate(e, text) && (e.type !== 'DATE' || isDateLike(e.text)) && (e.type !== 'FINANCIAL' || (settings.financialPolicy !== 'none' && /\d/.test(e.text))) && (!NUMBER_TYPES.includes(e.type) || /\d/.test(e.text));
+    notAllowed(e) && !isPublic(e) && passesProperNounGate(e, text) && (e.type !== 'DATE' || isDateLike(e.text)) && (e.type !== 'FINANCIAL' || (settings.financialPolicy !== 'none' && /\d/.test(e.text))) && (!NUMBER_TYPES.includes(e.type) || /\d/.test(e.text)) && hasTypeShape(e);
   const ens = { ...DEFAULT_ENSEMBLE, tokenHigh: settings.nerThreshold, ...settings.ensemble };
   const useToken = settings.enableNer && !!opts.ner;
   if (useToken || opts.spanNer) {
@@ -276,7 +291,15 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
         .filter((e) => !tokenHits.some((t) => e.start < t.end && t.start < e.end));
       tokenHits.push(...lower);
     }
-    const spanHits = opts.spanNer ? (await opts.spanNer(text)).map((e) => retypeByShape(trimEntity(text, { ...e, source: 'ner' as const }))).filter(keepModelHit) : [];
+    // Spreadsheets: the span model reads the distinct text cells (like the token model), not every number in the sheet.
+    let spanHits: Entity[] = [];
+    if (opts.spanNer && opts.tabular) {
+      const cells = distinctCells(text);
+      const raw = cells ? (await opts.spanNer(cells)).map((e) => trimEntity(cells, { ...e, source: 'ner' as const, text: cells.slice(e.start, e.end) })) : [];
+      spanHits = spreadHits(raw, text).map(retypeByShape).filter(keepModelHit);
+    } else if (opts.spanNer) {
+      spanHits = (await opts.spanNer(text)).map((e) => retypeByShape(trimEntity(text, { ...e, source: 'ner' as const }))).filter(keepModelHit);
+    }
     if (useToken && opts.spanNer) {
       ({ accepted: nerAccepted, uncertain: nerLow } = combineModels(tokenHits, spanHits, ens));
     } else if (useToken) {

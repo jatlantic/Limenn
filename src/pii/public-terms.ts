@@ -8,7 +8,7 @@ const TERMS = [
   'Twitter', 'SAP', 'SAP SuccessFactors', 'SuccessFactors', 'Salesforce', 'Workday', 'Abacus', 'Bexio', 'Jira', 'Confluence', 'Notion', 'Trello', 'Asana',
   'GitHub', 'GitLab', 'Windows', 'macOS', 'iOS', 'Android', 'iPhone', 'iPad', 'MacBook', 'MacBook Air', 'MacBook Pro', 'AirPods', 'Apple Watch', 'Galaxy',
   'ThinkPad', 'Surface', 'Kindle', 'PlayStation', 'Xbox', 'Nintendo Switch', 'Sonos', 'Logitech', 'Dell', 'Lenovo', 'HP', 'Samsung', 'Apple', 'Google',
-  'Microsoft', 'Amazon', 'Netflix', 'Spotify', 'TWINT', 'Twint', 'PayPal', 'Revolut', 'Visa', 'Mastercard', 'SwissPass', 'Postfinance App', 'Claude',
+  'Microsoft', 'Amazon', 'Netflix', 'Spotify', 'TWINT', 'Twint', 'PayPal', 'Revolut', 'Venmo', 'Zelle', 'Cash App', 'Wise', 'Stripe', 'Klarna', 'Apple Pay', 'Google Pay', 'Visa', 'Mastercard', 'SwissPass', 'Postfinance App', 'Claude',
   'ChatGPT', 'Copilot', 'Gemini', 'OpenAI', 'Anthropic', 'Perplexity', 'Mistral', 'DeepL', 'Grok', 'xAI',
   // countries and continents on their own say nothing about a person (cities and addresses stay protected)
   'Schweiz', 'Switzerland', 'Suisse', 'Svizzera', 'Svizra', 'Deutschland', 'Germany', 'Allemagne', 'Germania', 'Frankreich', 'France', 'Francia',
@@ -39,6 +39,30 @@ const PUBLIC = new Set(TERMS.map((t) => t.toLowerCase()));
 /** "Hauptstadt der Schweiz", "capital of France", "nord de l'Italie": a description of a public place. */
 const GEO_PHRASE =
   /^(?:(?:die|der|the|la|le|il|l')\s?)?(?:hauptstadt|landeshauptstadt|norden|süden|osten|westen|nordosten|südwesten|capital|north|south|east|west|capitale|nord|sud|est|ouest|centro|centre|center)\s+(?:der|des|von|vom|of|of the|de la|de l'|de|du|des|della|dell'|di|del)\s*(.+)$/i;
+
+/**
+ * Everyday nouns the models sometimes tag as a name, organisation or e-mail ("email", "Zelle exports", "Water Recovery
+ * Review"). Kept to words that are not also common first or last names. A model hit made only of these words, public
+ * terms and connectors is not personal data.
+ */
+const GENERIC = new Set(
+  (
+    'email e-mail mail emails message messages letter letters export exports import imports record records report reports review reviews summary ' +
+    'statement statements invoice invoices receipt receipts budget budgets account accounts ledger ledgers balance balances payment payments transfer ' +
+    'transfers transaction transactions document documents file files folder attachment attachments spreadsheet sheet table chart data recovery ' +
+    'water electricity gas power insurance tax taxes levy levies fund funds reserve expense expenses income revenue cost costs fee fees rent deposit ' +
+    'meeting minutes agenda notice contract contracts agreement policy update status analysis overview draft memo plan action actions item items ' +
+    'owner owners tenant tenants unit units property properties committee board team department office management finance accounting'
+  ).split(' '),
+);
+const CONNECTOR = new Set(['and', 'or', 'of', 'the', 'for', 'to', '&', '-', '–', 'und', 'der', 'die', 'das', 'de', 'la', 'le', 'des', 'du']);
+
+/** "email", "Zelle exports", "Water Recovery Review": only everyday words, public terms and connectors. */
+export function isGenericPhrase(s: string): boolean {
+  const words = s.trim().toLowerCase().split(/\s+/).map((w) => w.replace(/^[("'“‘]+|[)"'”’.,;:!?]+$/g, '')).filter(Boolean);
+  if (!words.length || !words.some((w) => GENERIC.has(w))) return false;
+  return words.every((w) => GENERIC.has(w) || CONNECTOR.has(w) || PUBLIC.has(w));
+}
 
 /** Is this detected span a known public term (exact, ignoring case and trailing punctuation)? */
 export const isPublicTerm = (s: string): boolean => {

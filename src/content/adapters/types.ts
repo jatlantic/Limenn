@@ -19,6 +19,8 @@ export interface SiteAdapter {
     /** Rendered markdown inside an assistant message (excludes thinking summaries etc.). */
     answerBody: string;
     userMessage: string;
+    /** Download buttons/links of files the AI made in this chat (the bar lists them under Outputs). */
+    outputDownload?: string;
   };
   /** Is the given (last) assistant message still being generated? */
   isStreaming(msg: HTMLElement): boolean;
