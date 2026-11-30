@@ -39,16 +39,6 @@ The real values are filled back in only on your computer. In the workspace this 
 - **offscreen**: runs the local detection models, document reading and text recognition in a hidden extension page.
 - **alarms**: periodically re-checks the optional document vault folder for new documents.
 
-## The Mac app
-
-The Mac app processes the same data in the same way, on your Mac. The differences:
-
-- Settings, your protected list and the document-vault state are stored encrypted in the app's own container (`~/Library/Containers/io.limenn.mac`). The key is in your Keychain.
-- History and the conversation's placeholder mapping are kept in memory and deleted when you quit, unless you turn on keeping the mapping.
-- Your sign-ins to ChatGPT, Claude and Grok are cookies kept by macOS's WebKit for each site separately, inside the same container.
-- Scanned documents are read by Apple's Vision framework on your Mac.
-- To delete everything, quit limenn and delete `~/Library/Containers/io.limenn.mac`, plus the Keychain item "limenn storage key".
-
 ## Data sharing and sale
 
 None. Use of data complies with the Chrome Web Store User Data Policy, including its Limited Use requirements. No data is transferred to third parties, used for advertising, used to determine creditworthiness, or used for any purpose other than the single purpose described above.

@@ -1,6 +1,6 @@
 // Which browser a build is for: LIMENN_TARGET=firefox (see `npm run build:firefox`), Chrome otherwise.
 // The sources are shared; the targets differ in the manifest and the output folder.
-// LIMENN_TARGET=mac builds the web part of the Mac app (see scripts/build-mac.mjs), into dist-mac/web.
+// LIMENN_TARGET=mac builds the web part of the Mac app (built by the Mac app repo), into dist-mac/web.
 export const TARGET = ['firefox', 'mac'].includes(process.env.LIMENN_TARGET) ? process.env.LIMENN_TARGET : 'chrome';
 // LIMENN_LITE=1 leaves the second detector out (~350 MB), which brings the Firefox package under Mozilla's 200 MB signing limit.
 export const LITE = process.env.LIMENN_LITE === '1';

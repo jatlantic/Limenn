@@ -5,8 +5,6 @@ dist-firefox/
 dist-*-lite/
 dist-lite/
 dist-mac/
-mac/.build/
-mac/.swiftpm/
 release/
 *.zip
 

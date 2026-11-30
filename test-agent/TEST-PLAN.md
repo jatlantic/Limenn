@@ -231,19 +231,6 @@ Attach the contract (D-IN-01) and ask for a document. The AI only knows placehol
 | EDGE-04 | 20-page PDF and a 10,000-word prompt | Completes with progress; page stays responsive | P2 |
 | EDGE-05 | Each site after its latest UI update | Bar finds the message box and send button; breaks logged against `src/content/adapters/<site>.ts` | P1 |
 
-### Mac app (`npm run build:mac`, then `open dist-mac/limenn.app`; no Chrome/Firefox split)
-
-| ID | Steps | Pass | Pri |
-|---|---|---|---|
-| MAC-01 | `npm run test:mac` | All Swift security tests pass | P0 |
-| MAC-02 | First start: Welcome page | Steps read "sign in to your assistants" and the Details panel; no toolbar pin or bar | P2 |
-| MAC-03 | Workspace: paperclip, Off · Protect · Protect + review switch, **Send safely →**, left chat list | Same as the extension's workspace; the chat list note says "app's memory" | P1 |
-| MAC-04 | Open the Details panel (toolbar, ⌥⌘R) with the chat list open | The chat list closes instead of covering the chat; header stays on one line; switch shows icons only when narrow; reopens when the panel closes | P2 |
-| MAC-05 | Ask Claude (signed in inside the app) for a Word file with your name; click **Rehydrate** under the answer | A save dialog opens; the saved `… (limenn).docx` has the real values; the Claude page itself never shows them | P0 |
-| MAC-06 | Same with a PDF | Painted copy with the real values, layout kept | P1 |
-| MAC-07 | Answer with bullets and a table; chat title | Workspace shows the structure; the thread is named like Claude's chat | P1 |
-| MAC-08 | `open --env LIMENN_DEBUG=1 --env LIMENN_SELFTEST=1 --env LIMENN_EPHEMERAL=1 dist-mac/limenn.app` | Self-test passes; debug log shows no "message type not allowed" | P1 |
-
 ## 5. Privacy
 
 | ID | Steps | Pass | Pri |
