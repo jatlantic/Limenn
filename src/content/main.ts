@@ -169,8 +169,10 @@ function watchAnswer(jobId: string, resume?: { before: number; t0: number }) {
     lastBeat = Date.now();
     chrome.runtime.sendMessage({ type: 'limenn:answer-status', jobId, why, messages, before, chars, hidden: document.hidden }).catch(() => {});
   };
+  overlay?.aiState(jobId, 'waiting');
   const finish = () => {
     finished = true;
+    overlay?.aiState(jobId, 'done');
     obs.disconnect();
     clearInterval(poll);
     clearTimeout(timer);
@@ -209,6 +211,7 @@ function watchAnswer(jobId: string, resume?: { before: number; t0: number }) {
     last = text;
     lastRaw = rawText;
     lastDone = done;
+    if (!done) overlay?.aiState(jobId, 'writing');
     chrome.runtime.sendMessage({ type: 'limenn:answer', jobId, text, raw: rawText, done }).catch(() => {});
     if (done) finish();
   };

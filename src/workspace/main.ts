@@ -11,11 +11,12 @@ import { addProtected, loadSettings, loadVault } from '../shared/storage';
 import type { Settings } from '../pii/types';
 import { PLACEHOLDER_RE, placeholderId } from '../pii/vault';
 import { SUPPORTED_EXT } from '../docvault/types';
-import { hasKnownPlaceholders, isOfficeFile, OFFICE_EXT, restoreOfficeFile } from '../office/restore';
+import { hasKnownPlaceholders, isOfficeFile, restoreOfficeFile } from '../office/restore';
 import { customEntities, guessType, makeRule } from '../pii/custom';
 import { RISK_LABEL, riskContext } from '../pii/guard';
 import { attachProtect } from '../shared/protect-popover';
 import { openSettingsAt } from '../shared/contact';
+import { ICON } from '../shared/icons';
 
 type Site = SiteAdapter['id'];
 interface Turn {
@@ -73,6 +74,10 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 $('logo').innerHTML = logoSvg(14, 'ws-logo');
+// Same icons as the limenn bar (src/shared/icons.ts).
+$('attach').innerHTML = ICON.clip;
+$('vault').innerHTML = ICON.vault;
+$('send').insertAdjacentHTML('beforeend', ICON.send);
 $<HTMLInputElement>('files').accept = `${SUPPORTED_EXT.join(',')},application/pdf,text/*,image/*`;
 
 let thread: Thread = freshThread('chatgpt');
@@ -367,7 +372,6 @@ $('new-chat').addEventListener('click', () => {
 // Protection on/off: the same setting as the Limenn bar and the side panel.
 function setEnabledUi(on: boolean) {
   $<HTMLInputElement>('enabled').checked = on;
-  $('enabled-label').textContent = on ? 'protect on' : 'protect off';
   document.body.classList.toggle('off', !on);
   $('off-badge').hidden = on;
   render();
@@ -451,26 +455,30 @@ $('prompt').addEventListener('input', () => {
   ta.style.height = `${Math.min(ta.scrollHeight, innerHeight * 0.4)}px`;
 });
 $('attach').addEventListener('click', () => $('files').click());
-$<HTMLInputElement>('files').addEventListener('change', (e) => {
-  files.push(...((e.target as HTMLInputElement).files ?? []));
-  (e.target as HTMLInputElement).value = '';
-  renderChips();
+$<HTMLInputElement>('files').addEventListener('change', async (e) => {
+  const input = e.target as HTMLInputElement;
+  const list = [...(input.files ?? [])];
+  input.value = '';
+  await addFiles(list);
 });
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', async (e) => {
   e.preventDefault();
-  const dropped = [...(e.dataTransfer?.files ?? [])];
-  // A Word/Excel/PowerPoint file with this conversation's placeholders is the AI's work coming back: restore it.
-  const vault = await loadVault();
-  const lookup = (id: string) => vault.lookup(id);
+  await addFiles([...(e.dataTransfer?.files ?? [])]);
+});
+
+/** Attached or dropped files. A Word/Excel/PowerPoint file with this conversation's placeholders is the AI's work coming back: restore it instead of attaching it. */
+async function addFiles(list: File[]) {
+  const office = list.filter((f) => isOfficeFile(f.name));
+  const vault = office.length ? await loadVault() : null;
   const toRestore: File[] = [];
-  for (const f of dropped) {
-    if (isOfficeFile(f.name) && (await hasKnownPlaceholders(f.name, new Uint8Array(await f.arrayBuffer()), lookup).catch(() => false))) toRestore.push(f);
+  for (const f of list) {
+    if (vault && isOfficeFile(f.name) && (await hasKnownPlaceholders(f.name, new Uint8Array(await f.arrayBuffer()), (id) => vault.lookup(id)).catch(() => false))) toRestore.push(f);
     else files.push(f);
   }
   renderChips();
   if (toRestore.length) await restoreFiles(toRestore);
-});
+}
 
 // ---------- files the AI made: put the real values back ----------
 
@@ -502,14 +510,6 @@ async function restoreFiles(list: File[]) {
   if (done.length) toast(`Saved with your real data: ${done.join(' · ')}`);
 }
 
-$<HTMLInputElement>('restore-files').accept = OFFICE_EXT.join(',');
-$('restore').addEventListener('click', () => $('restore-files').click());
-$<HTMLInputElement>('restore-files').addEventListener('change', async (e) => {
-  const input = e.target as HTMLInputElement;
-  const list = [...(input.files ?? [])];
-  input.value = '';
-  await restoreFiles(list);
-});
 $('chips').addEventListener('click', (e) => {
   const t = e.target as HTMLElement;
   if (t.dataset.file) files.splice(+t.dataset.file, 1);

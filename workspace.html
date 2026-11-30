@@ -6,6 +6,7 @@
     <title>Limenn workspace</title>
     <link rel="icon" href="/icons/logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/shared/brand.css" />
+    <link rel="stylesheet" href="/src/shared/controls.css" />
     <link rel="stylesheet" href="/src/workspace/style.css" />
   </head>
   <body>
@@ -41,14 +42,12 @@
         <textarea id="prompt" rows="2" placeholder="Ask ChatGPT privately…"></textarea>
         <div class="box-row">
           <input id="files" type="file" multiple hidden />
-          <button id="attach" class="btn ghost sm" title="Attach files (PDF, Word, Excel, scans …)">attach</button>
-          <button id="vault" class="btn ghost sm" title="Prepared documents from your vault folder">vault</button>
-          <input id="restore-files" type="file" multiple hidden />
-          <button id="restore" class="btn ghost sm" title="Put your real data back into a Word, Excel or PowerPoint file the AI made (it only has placeholders like [PERSON-1]). Runs on this computer; you can also drop the file here.">restore file</button>
+          <button id="attach" class="icon" aria-label="Attach files" title="Attach files (PDF, Word, Excel, PowerPoint, scans …). A Word, Excel or PowerPoint file the AI made comes back with your real data filled in."></button>
+          <button id="vault" class="icon vault-btn" aria-label="Vault documents" title="Prepared documents from your vault folder"></button>
           <span class="off-badge mono" id="off-badge" hidden>protection off · sent unchanged</span>
           <span class="hint mono" id="hint">⌘↵ to send</span>
-          <label class="switch" title="Protection on or off (also switches the Limenn bar and the side panel)"><input type="checkbox" id="enabled" checked /><span id="enabled-label">protect on</span></label>
-          <button id="send" class="btn primary" title="Clean your message on this computer, then send it (⌘↵)">send ↗</button>
+          <label class="toggle protect" title="Protection on or off (also switches the Limenn bar and the side panel)"><input type="checkbox" id="enabled" checked /> Protect</label>
+          <button id="send" class="send" title="Clean your message on this computer, then send it (⌘↵)">Send</button>
         </div>
       </div>
       <p class="ws-fine mono">limenn catches most, not all, personal data · check “what the AI saw” for sensitive cases · not affiliated with OpenAI, Anthropic or xAI<br /><a href="#" id="ws-license">noncommercial use only, businesses need a license</a> · <a href="#" id="ws-feedback">feedback</a></p>

@@ -9,19 +9,13 @@ import type { Settings } from '../pii/types';
 import { SUPPORTED_EXT } from '../docvault/types';
 import type { SiteAdapter } from './adapters';
 import css from './overlay.css';
+import controls from '../shared/controls.css';
+import { ICON } from '../shared/icons';
 
 type Deliver = (job: JobState, send: boolean) => Promise<void>;
 type ClickSend = (jobId: string) => Promise<void>;
 type SetRaw = (on: boolean) => void;
 
-const ICON = {
-  clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>',
-  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
-  min: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 12h12"/></svg>',
-  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
-  vault: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M12 9V7M12 17v-2M15 12h2M7 12h2"/></svg>',
-  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
-};
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -55,7 +49,7 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
   host.id = 'limenn-bar-host';
   // Closed: the chat site's own scripts cannot reach into the bar and read what is typed there.
   const root = host.attachShadow({ mode: 'closed' });
-  root.innerHTML = `<style>${css}</style>
+  root.innerHTML = `<style>${controls}${css}</style>
     <div class="shell" part="shell">
       <div class="bar">
         <div class="brand handle" title="Drag anywhere on the bar to move it · double-click to reset"><span class="grip" aria-hidden="true">⠿</span><span class="word">limenn</span>${logoSvg(13, 'limenn-g1')}</div>
@@ -111,6 +105,8 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
   let current: JobState | null = null;
   let busy = false;
   let raw = false;
+  /** What the AI is doing with the last sent job: waiting for the first words, writing, or done. */
+  let ai: { jobId: string; phase: 'waiting' | 'writing' | 'done' } | null = null;
   /** Job whose cleaned prompt sits in the site's composer waiting for the user's review. */
   let reviewingId: string | null = null;
   review.checked = store.get('review') === '1';
@@ -256,7 +252,12 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
       const risky = job.items.flatMap((i) => i.risks ?? []).filter((r) => r.severity === 'high').length;
       summary.innerHTML = `<span class="badge">${n} protected</span>${risky ? `<span class="err">⚠ ${risky} possible leak${risky > 1 ? 's' : ''} — check the side panel or ${L}'s box before sending.</span>` : `<span>Cleaned prompt is in ${L}'s box — review it there.</span>`}<button class="primary-sm send-now" title="Send the cleaned message now">Send to ${L}</button>`;
     } else if (job.status === 'sent') {
-      summary.innerHTML = `<span class="badge">${n} protected</span><span>${L} only saw placeholders · <span class="restored-note">highlighted values were filled in by Limenn</span></span><button class="link raw-toggle" title="Switch between your real data and the placeholders the AI saw">${raw ? 'Show restored answer' : `Show what ${L} wrote`}</button>`;
+      const phase = ai?.jobId === job.id ? ai.phase : 'done';
+      if (phase !== 'done') {
+        summary.innerHTML = `<span class="badge">${n} protected</span><span class="ai-busy" title="Limenn is done; ${L} is working on the answer"><i></i><i></i><i></i></span><span class="txt" title="Limenn's part is done; the wait is on ${L}'s side">${phase === 'waiting' ? `${L} is working on it…` : `${L} is writing…`}</span>`;
+        return;
+      }
+      summary.innerHTML = `<span class="badge">${n} protected</span><span class="txt" title="Highlighted values in the answer were filled in by Limenn, on your device">${L} only saw <span class="restored-note">placeholders</span></span><button class="link raw-toggle" title="Switch between your real data and the placeholders ${L} saw and wrote">${raw ? 'Show restored' : 'Show raw'}</button>`;
     }
   }
 
@@ -502,6 +503,12 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
     syncRaw(on: boolean) {
       raw = on;
       if (current) renderJob(current);
+    },
+    /** The AI's progress on a sent job, from the answer watcher. */
+    aiState(jobId: string, phase: 'waiting' | 'writing' | 'done') {
+      if (ai?.jobId === jobId && ai.phase === phase) return;
+      ai = { jobId, phase };
+      if (current?.id === jobId && current.status === 'sent') renderJob(current);
     },
     /** Live progress pushed from the background worker. */
     onJob(job: JobState) {

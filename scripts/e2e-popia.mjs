@@ -222,7 +222,7 @@ for (const d of docs) {
     const inFile = resolve(out, `${d.id}-ai-reply.docx`);
     writeFileSync(inFile, await aiDocx(allPh));
     const dl = ws.waitForEvent('download', { timeout: 20_000 }).catch(() => null);
-    await ws.setInputFiles('#restore-files', inFile);
+    await ws.setInputFiles('#files', inFile);
     const download = await dl;
     if (download) {
       const target = resolve(out, `${d.id}-restored.docx`);

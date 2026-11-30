@@ -4,12 +4,7 @@ body { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; back
 .brand { display: flex; align-items: center; gap: 4px; }
 .brand .tag { margin-left: 8px; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 999px; }
 .sites { display: inline-flex; border: 1px solid var(--accent); margin-left: auto; }
-.switch { display: inline-flex; align-items: center; gap: 7px; font: 400 11.5px/1 var(--mono); color: var(--accent); cursor: pointer; user-select: none; white-space: nowrap; }
-.switch input { appearance: none; width: 32px; height: 18px; border-radius: 99px; background: var(--red); position: relative; margin: 0; padding: 0; border: 0; cursor: pointer; transition: background 0.15s; }
-.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
-.switch input:checked { background: var(--accent); }
-.switch input:checked::after { transform: translateX(14px); }
-body.off .switch { color: var(--red); }
+body.off .toggle.protect { color: var(--red); }
 body.off .box { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-bg); }
 body.off #send { background: var(--red); border-color: var(--red); }
 .off-badge { margin-left: auto; font-size: 11px; color: var(--red); }
@@ -56,7 +51,8 @@ body.off #send { background: var(--red); border-color: var(--red); }
 .box textarea:focus { box-shadow: none; }
 .box-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px 10px; }
 .box-row .hint { margin-left: auto; font-size: 11px; color: var(--faint); }
-.box-row .switch { margin: 0 6px 0 10px; }
+.box-row .toggle { margin: 0 6px 0 10px; font: 400 11px/1.3 var(--mono); letter-spacing: -0.2px; color: var(--muted); }
+.box-row .icon.vault-btn[aria-expanded='true'] { background: var(--accent-soft); color: var(--accent-deep); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/1 var(--mono); border: 1px solid var(--accent); border-radius: 999px; padding: 5px 6px 5px 10px; color: var(--accent); background: #fff; }
 .chip button { border: 0; background: none; color: var(--muted); padding: 0 2px; font-size: 14px; line-height: 1; }

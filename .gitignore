@@ -32,3 +32,6 @@ testing/
 
 # PII datasets and benchmark tooling: local only, never commit
 pii-data/
+
+# Testing agent run output (screenshots, downloaded releases)
+test-agent/runs/

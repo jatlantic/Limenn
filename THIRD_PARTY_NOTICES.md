@@ -11,6 +11,10 @@ limenn's own code is licensed under the PolyForm Noncommercial License 1.0.0 (se
 | Tokenizer for the PII span model | [onnx-community/gliner_multi_pii-v1](https://huggingface.co/onnx-community/gliner_multi_pii-v1) | [Apache License 2.0](licenses/Apache-2.0.txt) |
 | Text recognition models (`tessdata_best`: deu, eng, fra, ita) | © Google and the Tesseract contributors, [tesseract-ocr/tessdata_best](https://github.com/tesseract-ocr/tessdata_best) | [Apache License 2.0](licenses/Apache-2.0.txt) |
 
+The ONNX conversions by Xenova and onnx-community state no license of their own. They are derived from the models above and are used under those models' licenses. The PII span model was fine-tuned by its author from `urchade/gliner_multi-v2.1` (Apache 2.0), which builds on `microsoft/mdeberta-v3-base` (MIT), on the dataset `urchade/synthetic-pii-ner-mistral-v1` (Apache 2.0). The named-entity model builds on `distilbert-base-multilingual-cased` (Apache 2.0).
+
+All models are provided by their authors "as is", without warranty of any kind (Apache 2.0 §7–8, AFL 3.0 §7–8). limenn gives no additional warranty for them. By installing or distributing limenn you accept these licenses (AFL 3.0 §9).
+
 ## Libraries
 
 | Component | Copyright | License |

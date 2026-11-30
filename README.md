@@ -32,12 +32,26 @@ Pick the one you use. Each takes a few minutes, and none needs an account.
 
 1. Download **[limenn-chrome.zip](../../releases/latest/download/limenn-chrome.zip)**.
 2. Double-click the zip to unpack it. You get a folder called `limenn-chrome`.
-3. In the address bar, open `chrome://extensions` (in Edge: `edge://extensions`).
-4. Turn on **Developer mode** (switch at the top right).
-5. Click **Load unpacked** and choose the `limenn-chrome` folder.
-6. A welcome page opens. Click the puzzle-piece icon in the toolbar and pin **limenn**.
+3. Open the **Extensions** page. Either:
+   - click the **⋮** menu at the top right of Chrome → **Extensions** → **Manage Extensions**, or
+   - type `chrome://extensions` in the address bar and press Enter (in Edge: `edge://extensions`).
+4. On the Extensions page, turn on **Developer mode** with the switch at the top right. It is off by default, and step 5 only works once it is on.
+
+   <img src="docs/assets/install-1-devmode.png" width="640" alt="chrome://extensions with the Developer mode switch at the top right">
+
+5. Three buttons appear at the top left. Click **Load unpacked** and choose the `limenn-chrome` folder (the one that contains `manifest.json`).
+
+   <img src="docs/assets/install-2-load-unpacked.png" width="640" alt="The Load unpacked button at the top left">
+
+6. limenn now shows up in the list:
+
+   <img src="docs/assets/install-3-loaded.png" width="640" alt="limenn listed on chrome://extensions">
+
+7. A welcome page opens. Click the puzzle-piece icon in the toolbar and pin **limenn**.
 
 Done. Keep the `limenn-chrome` folder: if you delete or move it, the browser removes limenn.
+
+**To update:** delete the old `limenn-chrome` folder, unpack the new zip in the same place so the folder has the same name and location, then click the ↻ reload icon on limenn's card in `chrome://extensions`. Keeping the same folder keeps your protected and allowed lists.
 
 ### B. Firefox
 
@@ -146,4 +160,23 @@ In the app: **Settings → Feedback** (or *feedback* at the bottom of the worksp
 |---|---|
 | Personal use, study and hobby projects, research, education, non-profits, public institutions | Any use at or for a business: companies, law and medical practices, freelance and client work, also on a trial basis |
 
-Using limenn commercially without a license is not permitted. For a commercial license, e-mail [julius@limenn.io](mailto:julius@limenn.io?subject=limenn%20commercial%20license). Bundled models, fonts and libraries keep their own open licenses ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+Using limenn commercially without a license is not permitted. For a commercial license, e-mail [julius@limenn.io](mailto:julius@limenn.io?subject=limenn%20commercial%20license).
+
+### Models and other third-party parts
+
+The download contains AI models made by others. They are **not** covered by limenn's license: each keeps its own open license, and the noncommercial restriction does not apply to them. By installing limenn you also accept these licenses. Their full texts ship in the download (`licenses/`, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+| Model | What it does | Made by (source) | License | Changed by limenn? |
+|---|---|---|---|---|
+| `gliner-web-q8.onnx` | finds personal data | Urchade Zaratiana, [urchade/gliner_multi_pii-v1](https://huggingface.co/urchade/gliner_multi_pii-v1) | [Apache 2.0](licenses/Apache-2.0.txt) | Yes: exported to ONNX and compressed to 8 bits. Weights otherwise unchanged. Hosted in the [models-v1 release](../../releases/tag/models-v1). |
+| GLiNER tokenizer | splits text for the model above | [onnx-community/gliner_multi_pii-v1](https://huggingface.co/onnx-community/gliner_multi_pii-v1) | [Apache 2.0](licenses/Apache-2.0.txt), from the original model | No |
+| `distilbert-base-multilingual-cased-ner-hrl` | finds names, places, organisations | David Adelani, [Davlan/distilbert-base-multilingual-cased-ner-hrl](https://huggingface.co/Davlan/distilbert-base-multilingual-cased-ner-hrl), ONNX version by [Xenova](https://huggingface.co/Xenova/distilbert-base-multilingual-cased-ner-hrl) | [Academic Free License 3.0](licenses/AFL-3.0.txt) | No |
+| `tessdata_best` (eng, deu, fra, ita) | reads text in scans and images | Google and the Tesseract contributors, [tesseract-ocr/tessdata_best](https://github.com/tesseract-ocr/tessdata_best) | [Apache 2.0](licenses/Apache-2.0.txt) | No |
+
+Libraries (transformers.js, ONNX Runtime Web, pdf.js, tesseract.js, JSZip) and fonts (Inter Tight, JetBrains Mono) are listed with their licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The models come from their authors **as is, without warranty**, as their licenses state (Apache 2.0 §7–8, AFL 3.0 §7–8). limenn adds no warranty for them. The model authors, OpenAI, Anthropic and xAI are not affiliated with limenn and do not endorse it.
+
+## No warranty
+
+limenn is provided **as is, without any warranty and without liability**, as far as the law allows ([LICENSE](LICENSE), section *No Liability*). Detection is not perfect, and you remain responsible for what you send to an AI service and for your own legal and professional duties. Read the [DISCLAIMER](DISCLAIMER.md) before you rely on limenn for confidential information.

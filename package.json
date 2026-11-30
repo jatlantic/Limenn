@@ -2,7 +2,7 @@
   "name": "limenn",
   "homepage": "https://limenn.io",
   "repository": "github:jatlantic/Limenn",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
   "description": "Chrome and Firefox extension and Mac app that remove personal data from prompts and files on your device before they reach ChatGPT, Claude or Grok, and restore it in the answers.",
