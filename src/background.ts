@@ -396,7 +396,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       loadSettings().then(async (settings) => {
         if (!settings.enableNer) return sendResponse({ ok: true });
         await ensureEngine();
-        sendResponse(await chrome.runtime.sendMessage({ target: 'engine', type: 'warm', model: settings.nerModel }).catch(() => ({ ok: false })));
+        sendResponse(await chrome.runtime.sendMessage({ target: 'engine', type: 'warm', model: settings.nerModel, span: msg.span === true && settings.nextGen !== 'off' }).catch(() => ({ ok: false })));
       });
       return true;
 
@@ -454,13 +454,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       })().then(sendResponse, (e: Error) => sendResponse({ ok: false, error: e.message }));
       return true;
 
-    // Workspace: "Rehydrate" on a file the AI attached to an answer. The chat tab fetches it and saves the copy.
+    // Workspace: "Rehydrate" on a file the AI attached to an answer. The chat tab hands over the file (placeholders
+    // only), the engine fills in the real values, and the workspace saves the copy: real values never reach the chat page.
     case 'limenn:workspace:rehydrate':
-      chrome.storage.session.get(WS_TABS_KEY).then(async (r) => {
-        const tab = ((r[WS_TABS_KEY] ?? {}) as Record<string, number>)[msg.site];
-        if (tab == null) return sendResponse({ ok: false, error: 'The chat tab is closed.' });
-        sendResponse(await chrome.tabs.sendMessage(tab, { type: 'limenn:rehydrate-output', key: msg.key }).catch((e: Error) => ({ ok: false, error: e.message })));
-      });
+      (async () => {
+        const tab = (((await chrome.storage.session.get(WS_TABS_KEY))[WS_TABS_KEY] ?? {}) as Record<string, number>)[msg.site];
+        if (tab == null) return { ok: false, error: 'The chat tab is closed.' };
+        const file = await chrome.tabs.sendMessage(tab, { type: 'limenn:fetch-output', key: msg.key });
+        if (!file?.ok) return file ?? { ok: false, error: 'The site did not hand over the file.' };
+        await ensureEngine();
+        return chrome.runtime.sendMessage({ target: 'engine', type: 'restore-file', name: file.name, b64: file.b64, vault: await storedVault() });
+      })().then(sendResponse, (e: Error) => sendResponse({ ok: false, error: e.message }));
       return true;
 
     case 'limenn:workspace:send':

@@ -28,7 +28,7 @@
       <section id="thread" class="thread" aria-live="polite">
         <div id="empty" class="ws-empty">
           <h1>ask privately.</h1>
-          <p>Write here instead of in ChatGPT, Claude or Grok. Limenn removes names, numbers and other personal data on this computer, sends the clean request through your own ChatGPT, Claude or Grok account in a background tab, and shows the answer here with your real data filled back in.</p>
+          <p id="empty-intro">Write here instead of in ChatGPT, Claude or Grok. Limenn removes names, numbers and other personal data on this computer, sends the clean request through your own ChatGPT, Claude or Grok account in a background tab, and shows the answer here with your real data filled back in.</p>
           <p class="mono note">switch between ChatGPT, Claude and Grok at any time: the conversation so far comes along, with personal data replaced.</p>
         </div>
       </section>
@@ -57,7 +57,7 @@
       </div>
       <ol id="history-list" class="history-list"></ol>
       <div class="history-foot">
-        <p class="mono note">Chats live only in this browser's memory and are deleted when the browser closes.</p>
+        <p class="mono note" id="history-note">Chats live only in this browser's memory and are deleted when the browser closes.</p>
         <button id="history-clear" class="btn ghost sm danger" title="Delete all chats of this session now">clear all chats</button>
       </div>
     </aside>

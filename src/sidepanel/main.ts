@@ -6,7 +6,8 @@ import { composeMessage, protectedCount } from '../shared/compose';
 import { ALLOW_KEY, type ItemView, type JobState, LAST_JOB_KEY, PROTECTED_KEY, type StepState } from '../shared/jobs';
 import { logoSvg } from '../shared/logo';
 import { PLACEHOLDER_RE } from '../pii/vault';
-import { type ContentResponse, ENABLED_KEY, SETTINGS_KEY } from '../shared/messages';
+import { type ContentResponse, SETTINGS_KEY } from '../shared/messages';
+import { bindModeSwitch, modeSwitchHtml } from '../shared/mode';
 import { CHAT_URL_PATTERNS, NEW_CHAT_URL, pickAdapter } from '../content/adapters';
 import { clearVault, loadProtected, loadSettings, loadVault, saveProtected } from '../shared/storage';
 import { HAS_FOLDER_PICKER, IS_MAC_APP } from '../shared/platform';
@@ -39,16 +40,10 @@ const site = () => job?.site ?? 'Claude';
 let active = 'prompt';
 
 $('logo').innerHTML = logoSvg(14, 'lg-top');
-// Protection on/off, shared with the Limenn bar in every tab.
-const setEnabledUi = (on: boolean) => {
-  $<HTMLInputElement>('enabled').checked = on;
-  $('enabled-label').textContent = on ? 'on' : 'off';
-  document.body.classList.toggle('off', !on);
-};
-chrome.storage.local.get(ENABLED_KEY).then((r) => setEnabledUi(r[ENABLED_KEY] !== false));
-chrome.storage.local.onChanged.addListener((c) => c[ENABLED_KEY] && setEnabledUi(c[ENABLED_KEY].newValue !== false));
+// The protection mode (Off · Protect · Protect + review), shared with the bar and the workspace.
+$('mode-slot').outerHTML = modeSwitchHtml();
+bindModeSwitch(document.querySelector<HTMLElement>('.top .mode')!, (m) => document.body.classList.toggle('off', m === 'off'));
 $('open-workspace').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'limenn:workspace:open' }));
-$<HTMLInputElement>('enabled').addEventListener('change', (e) => chrome.storage.local.set({ [ENABLED_KEY]: (e.target as HTMLInputElement).checked }));
 $('empty-art').innerHTML = logoSvg(22, 'lg-empty');
 
 // ---------- toast ----------

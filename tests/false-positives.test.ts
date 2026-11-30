@@ -49,3 +49,16 @@ describe('model false positives (tester feedback 30.11.2026)', () => {
     expect(isGenericPhrase('Kalinka Gardens')).toBe(false);
   });
 });
+
+import { nameNeighbours } from '../src/pii/filters';
+describe('words next to a protected name', () => {
+  const at = (text: string, value: string) => ({ start: text.indexOf(value), end: text.indexOf(value) + value.length, type: 'PERSON' });
+  it('offers the missed first name, not verbs, greetings or titles', () => {
+    const t1 = 'tell me about steve Eismann';
+    expect(nameNeighbours(t1, [at(t1, 'Eismann')])).toEqual(['steve']);
+    const t2 = 'dear Mr Eismann hosts a podcast';
+    expect(nameNeighbours(t2, [at(t2, 'Eismann')])).toEqual([]);
+    const t3 = 'about Steve Eismann Junior';
+    expect(nameNeighbours(t3, [at(t3, 'Steve Eismann')])).toEqual(['Junior']);
+  });
+});

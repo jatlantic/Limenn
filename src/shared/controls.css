@@ -25,7 +25,7 @@
 .toggle.protect input:not(:checked) { background: var(--red); }
 .toggle, .icon, .send { white-space: nowrap; }
 
-/* 3-position protection switch: off (open lock) · review (lock) · protect (shield). See src/shared/mode.ts. */
+/* 3-position protection switch: off (open lock) · protect (lock) · protect + review (shield). See src/shared/mode.ts. */
 .mode { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 99px; background: var(--accent-soft); flex: none; }
 .mode button { width: 28px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 99px; background: transparent; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s; }
 .mode button svg { width: 13px; height: 13px; }

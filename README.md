@@ -132,7 +132,7 @@ Load the output folder as in A or B. The first build downloads every model, incl
 
 **Your own protected list.** Click any word in your message, in *what ChatGPT saw* or in the side panel, and limenn replaces it from then on, in every message and file. Grow the selection with ‹ › to protect a whole phrase. For IDs it offers the value's shape instead: click `EMP-20431` and choose *everything shaped like* `EMP-#####` (`#` digit, `A` letter, `*` any characters inside a word, e.g. `*@acme.ch`). Manage the list, try it on a text, and export or import it under **Settings**. It is stored only in this browser.
 
-Switch protection off and on at any time with the **protect** switch in the bar, the side panel or the workspace.
+Change the mode at any time with the switch in the bar, the side panel or the workspace (Off · Protect · Protect + review).
 
 ## Mac app
 
@@ -142,7 +142,9 @@ limenn also runs as a native Mac app (macOS 14 or later, Apple silicon). It has 
 - **Encrypted at rest.** Settings, your protected list and the document-vault state are stored with AES-256-GCM. The key is kept in your macOS Keychain.
 - **Scans are read with Apple's own text recognition** (Vision), on your Mac.
 
-To install it, follow [C. Mac app](#c-mac-app-build-it-yourself) above. The review panel (toolbar button, ⌥⌘R) is the extension's side panel.
+Files the AI makes are listed under its answer in the workspace. **Rehydrate** asks where to save the copy with your real data. The chat page only hands over the AI's file, and the real values are filled in by limenn itself.
+
+To install it, follow [C. Mac app](#c-mac-app-build-it-yourself) above. The Details panel (toolbar button, ⌥⌘R) is the extension's side panel.
 
 **Stable signature (optional).** A self-built app gets a new signature with every build, so macOS asks for Keychain access again after each rebuild. To stop that, create a code-signing certificate once (Keychain Access → Certificate Assistant → Create a Certificate, type *Code Signing*) and build with `LIMENN_SIGN_IDENTITY="<its name>" npm run build:mac`.
 

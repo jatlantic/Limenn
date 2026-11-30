@@ -453,6 +453,8 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
     if (e.key === 'Escape') setVaultOpen(false);
   };
   ta.addEventListener('input', grow);
+  // Starting to write: load the detectors now, so the first message isn't slower.
+  ta.addEventListener('focus', () => chrome.runtime.sendMessage({ type: 'limenn:warm', span: true }).catch(() => {}), { once: true });
   ta.addEventListener('keydown', onPromptKey);
   // key-guard.ts stops keys typed in the bar before the site sees them (and before they reach these fields): it hands
   // them over here instead.

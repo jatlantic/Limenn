@@ -67,9 +67,11 @@ async function run(req: EngineRun): Promise<EngineResult> {
   // In the workspace a second of extra latency is fine for a prompt, and it catches lowercase names ("i am maria
   // keller"). Documents only get the fast detector: the second one runs on the CPU and took tens of seconds per PDF,
   // while document text is typed properly (capitals), which the fast detector and the rules handle.
+  // Prompts (bar and workspace) always get it unless it is switched off: names are often typed half in lowercase
+  // ("steve Eismann"), which the fast detector reads only partly.
   const thorough = req.settings.nextGen === 'all' || (req.job.source === 'workspace' && req.settings.nextGen !== 'off');
   const spanNerFor = async (item: { kind: string; original: string }) =>
-    thorough && needsModel && (req.settings.nextGen === 'all' || item.kind === 'prompt' || item.original.length <= THOROUGH_MAX_CHARS)
+    needsModel && req.settings.nextGen !== 'off' && (req.settings.nextGen === 'all' || item.kind === 'prompt' || (thorough && item.original.length <= THOROUGH_MAX_CHARS))
       ? await getGliner(modelStatus).catch(() => undefined)
       : undefined;
 
@@ -258,7 +260,7 @@ async function vaultMessage(msg: VaultMsg): Promise<object> {
 
 const modelStatus = (s: unknown) => chrome.runtime.sendMessage({ type: 'limenn:model', status: s }).catch(() => {});
 
-chrome.runtime.onMessage.addListener((msg: EngineRun | VaultMsg | RestoreMsg | { target: 'engine'; type: 'warm'; model: string } | { target: 'engine'; type: 'ping' }, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: EngineRun | VaultMsg | RestoreMsg | { target: 'engine'; type: 'warm'; model: string; span?: boolean } | { target: 'engine'; type: 'ping' }, sender, sendResponse) => {
   // Only the service worker and extension pages drive the engine, never a content script on a web page.
   if (msg?.target !== 'engine' || sender.id !== chrome.runtime.id || sender.tab) return false;
   if (msg.type === 'restore-file') {
@@ -281,6 +283,8 @@ chrome.runtime.onMessage.addListener((msg: EngineRun | VaultMsg | RestoreMsg | {
   }
   if (msg.type === 'warm') {
     getClassifier(msg.model, modelStatus).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    // The user started writing: load the second detector too, so the first message isn't slower.
+    if (msg.span) getGliner(modelStatus).catch(() => {});
     return true;
   }
   run(msg).then(sendResponse, (e: Error) => {

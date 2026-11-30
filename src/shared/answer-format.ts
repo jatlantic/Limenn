@@ -5,6 +5,7 @@
 export type Tag = 'p' | 'ul' | 'ol' | 'li' | 'h1' | 'h2' | 'h3' | 'pre' | 'code' | 'strong' | 'em' | 'blockquote' | 'table' | 'tr' | 'th' | 'td' | 'br' | 'hr';
 export type ANode = string | { t: Tag; c: ANode[] };
 
+const TAGS = new Set<string>(['p', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'pre', 'code', 'strong', 'em', 'blockquote', 'table', 'tr', 'th', 'td', 'br', 'hr']);
 const KEEP: Record<string, Tag> = {
   p: 'p', ul: 'ul', ol: 'ol', li: 'li', h1: 'h1', h2: 'h2', h3: 'h3', h4: 'h3', h5: 'h3', h6: 'h3', pre: 'pre', code: 'code',
   strong: 'strong', b: 'strong', em: 'em', i: 'em', blockquote: 'blockquote', table: 'table', tr: 'tr', th: 'th', td: 'td', br: 'br', hr: 'hr',
@@ -46,6 +47,11 @@ export function renderTree(nodes: ANode[], parent: Node, text: (s: string, into:
   for (const n of nodes) {
     if (typeof n === 'string') {
       text(n, parent);
+      continue;
+    }
+    // The tree comes from a chat page: build only the known tags, keep the text of anything else.
+    if (!n || !TAGS.has(n.t) || !Array.isArray(n.c)) {
+      if (n && Array.isArray(n.c)) renderTree(n.c, parent, text);
       continue;
     }
     const el = doc.createElement(n.t);

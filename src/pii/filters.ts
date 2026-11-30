@@ -58,6 +58,23 @@ export function isRoleOrPronoun(text: string): boolean {
 const CHAT_LINE = /(?:^|\n)[ \t]*(?:\[\d{1,2}:\d{2}(?::\d{2})?\]|\d{1,2}:\d{2}\s*[-–]|[\p{L} ]{2,20}:)/u;
 const GREETING_NEAR = /(?:hi|hello|hey|hallo|hoi|salut|bonjour|ciao|grüezi|this is|hier ist|c'est|sono|thanks|danke|merci|grazie|regards|grüsse|gruss|i am|i'm|im|my name is|my name's|call me|ich bin|ich heisse|ich heiße|mein name ist|je suis|je m'appelle|moi c'est|mi chiamo|io sono|mr\.?|mrs\.?|ms\.?|herr|frau|mme|signor|signora)[,!]?\s*$/i;
 
+// A relative, friend or colleague right before a lowercase word: "his wife maria", "mein bruder jonas", "named lea".
+const RELATION_NEAR = /(?:wife|husband|son|daughter|child|kid|friend|girlfriend|boyfriend|brother|sister|mother|father|mom|mum|dad|grandma|grandpa|aunt|uncle|cousin|niece|nephew|partner|fianc[ée]e?|colleague|coworker|boss|neighbou?r|tenant|landlord|client|patient|named|called|frau|mann|ehefrau|ehemann|sohn|tochter|kind|freund|freundin|bruder|schwester|mutter|vater|mama|papa|oma|opa|tante|onkel|cousine|kollege|kollegin|chef|chefin|nachbar|nachbarin|namens|femme|mari|fils|fille|ami|amie|frère|sœur|mère|père|copain|copine|collègue|voisin|voisine|moglie|marito|figlio|figlia|amico|amica|fratello|sorella|madre|padre|collega|vicino|vicina)[,:]?\s*$/i;
+
+// A place word right before a lowercase word: "lives in zug", "nach bern", "from zurich", "à genève", "a milano".
+const PLACE_BEFORE = /(?:^|[\s(])(?:in|nach|aus|bei|near|from|to|à|au|en|a|da|di|vers|verso)\s+$/i;
+
+/**
+ * Keep a place found by the lowercase pass ("we live in zug")? One or two lowercase words right after a place word,
+ * with a near-certain score; never function words or roles ("in time", "to me").
+ */
+export function passesLowercasePlaceGate(e: Entity, text: string): boolean {
+  const words = norm(e.text).toLowerCase().split(/\s+/);
+  if (words.length > 2 || e.score < 0.98) return false;
+  if (words.some((w) => FUNCTION_WORDS.has(w) || w.length < 3) || isRoleOrPronoun(e.text)) return false;
+  return PLACE_BEFORE.test(lineAround(text, e.start));
+}
+
 /** Common words that are never part of a name ("who wrote it", "the client"). */
 const FUNCTION_WORDS = new Set(
   (
@@ -68,6 +85,40 @@ const FUNCTION_WORDS = new Set(
     'chi che cosa quando dove perché come lui lei loro il lo la gli le un una e o di da per con ha è sono era scritto'
   ).split(' '),
 );
+
+/** Words next to a name that are not part of it: verbs of asking, greetings, titles, prepositions. */
+const NOT_NAME_NEIGHBOUR = new Set(
+  (
+    'about tell ask asked call called meet met mail email write wrote send sent like said says told thanks thank dear hello hey hi ' +
+    'without into onto over under after before since until than then also just only even still please mr mrs ms dr prof sir madam ' +
+    'über mit nach bei frag schreib sag danke liebe lieber hallo grüezi herr frau dass auch noch nur ' +
+    'sur avec pour chez merci cher chère bonjour madame monsieur aussi ' +
+    'per con su ciao caro cara grazie signor signora anche'
+  ).split(' '),
+);
+
+/**
+ * Words right next to a protected name that were not protected themselves: "steve" in "about steve [PERSON-1]". Offered
+ * in the workspace as one-click additions. Before a name any plain word; after it only a capitalised one (a lowercase
+ * word after a name is usually a verb: "Eismann hosts").
+ */
+export function nameNeighbours(text: string, entities: { start: number; end: number; type: string }[], max = 3): string[] {
+  const sorted = [...entities].sort((a, b) => a.start - b.start);
+  const covered = (s: number, e: number) => sorted.some((x) => s < x.end && x.start < e);
+  const ok = (w: string) => {
+    const l = w.toLowerCase();
+    return w.length >= 3 && !FUNCTION_WORDS.has(l) && !NOT_NAME_NEIGHBOUR.has(l) && !isRoleOrPronoun(w);
+  };
+  const out: string[] = [];
+  for (const e of sorted) {
+    if (e.type !== 'PERSON' || out.length >= max) continue;
+    const before = /(\p{L}[\p{L}'’]*)[ \t]$/u.exec(text.slice(Math.max(0, e.start - 40), e.start))?.[1];
+    if (before && ok(before) && !covered(e.start - before.length - 1, e.start - 1) && !out.includes(before)) out.push(before);
+    const after = /^[ \t](\p{Lu}[\p{L}'’]*)/u.exec(text.slice(e.end, e.end + 40))?.[1];
+    if (after && ok(after) && !covered(e.end + 1, e.end + 1 + after.length) && !out.includes(after)) out.push(after);
+  }
+  return out.slice(0, max);
+}
 
 /** Text typed casually in lowercase ("i am maria keller and need …"): capitals carry no signal there. */
 function isCasualLowercase(text: string): boolean {
@@ -102,7 +153,10 @@ export function passesProperNounGate(e: Entity, text: string): boolean {
   const first = norm(e.text)[0] ?? '';
   if (first && first === first.toLowerCase() && first !== first.toUpperCase()) {
     const before = lineAround(text, e.start);
-    if (!CHAT_LINE.test('\n' + before) && !GREETING_NEAR.test(before) && !isCasualLowercase(text)) return false;
+    // "steve Eismann": a person whose later part is capitalised is a name typed carelessly, not a phrase.
+    const capitalisedLater = e.type === 'PERSON' && /\s\p{Lu}/u.test(norm(e.text));
+    const placeAfterPrep = e.type === 'LOCATION' && PLACE_BEFORE.test(before);
+    if (!capitalisedLater && !placeAfterPrep && !CHAT_LINE.test('\n' + before) && !GREETING_NEAR.test(before) && !RELATION_NEAR.test(before) && !isCasualLowercase(text)) return false;
     // A lowercase "name" made of everyday words is a phrase, not a person: "who wrote it".
     if (norm(e.text).toLowerCase().split(/\s+/).some((w) => FUNCTION_WORDS.has(w.replace(/[.,;:!?'’]/g, '')))) return false;
   }
@@ -134,14 +188,30 @@ export function passesLowercaseNameGate(e: Entity, text: string): boolean {
   return e.score >= 0.99 && !COMMON_WORD_NAMES.has(words[0]) && passesProperNounGate(e, text);
 }
 
+/**
+ * `wide` (a name found with every lowercase word capitalised, or by the span model) contains `narrow` (a name already
+ * found) and only adds lowercase words around it: "steve Eismann" ⊃ "Eismann". Those words are the rest of the name,
+ * unless they are function words, roles or pronouns ("about", "dear", "my").
+ */
+export function extendsNameByLowercaseWords(wide: Entity, narrow: Entity, text: string): boolean {
+  if (wide.start > narrow.start || wide.end < narrow.end || (wide.start === narrow.start && wide.end === narrow.end)) return false;
+  const extra = `${text.slice(wide.start, narrow.start)} ${text.slice(narrow.end, wide.end)}`.trim();
+  const words = extra.split(/[\s-]+/).filter(Boolean);
+  return words.length > 0 && words.length <= 2 && words.every((w) => /^\p{Ll}[\p{Ll}'’]+$/u.test(w) && !FUNCTION_WORDS.has(w) && !isRoleOrPronoun(w));
+}
+
 const STREET_SHAPE = /(?:str\.?|straße|strasse|gasse|weg|platz|allee|damm|ufer)(?:[ \t,.]|$)|(?<![\p{L}\p{N}])(?:OG|EG|UG|DG)(?![\p{L}\p{N}])|(?<![\p{N}])\d{5}(?![\p{N}])/iu;
 
 /**
  * A model "person" or "organisation" that is shaped like an address ("OG, Marktstr", "Rosenweg 3") is an address:
  * keep it protected, but under the right label so the AI isn't asked who "[PERSON-1]" is when it's a street.
  */
+const STREET_WORD = /\b(?:street|st|road|rd|avenue|ave|lane|drive|way|square|boulevard|rue|chemin|avenue|place|via|viale|piazza|corso)\b/i;
+
 export function retypeByShape(e: Entity): Entity {
   if (e.source !== 'ner' && e.source !== 'jev') return e;
+  // The span model calls a lone town an address ("lives in zug" → [ADDRESS]): without a number or street it is a place.
+  if (e.type === 'ADDRESS') return !/\d/.test(e.text) && !STREET_SHAPE.test(e.text) && !STREET_WORD.test(e.text) && e.text.trim().split(/\s+/).length <= 3 ? { ...e, type: 'LOCATION' } : e;
   if (e.type !== 'PERSON' && e.type !== 'ORG') return e;
   return STREET_SHAPE.test(e.text) ? { ...e, type: 'ADDRESS' } : e;
 }

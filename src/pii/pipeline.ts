@@ -4,7 +4,7 @@ import { detectNer, type TokenClassifier } from './ner';
 import { detectRegex } from './regex';
 import type { Classifier, ClassifierResult, Entity, EntityType, RuleInfo, Settings } from './types';
 import { combineModels, DEFAULT_ENSEMBLE } from './ensemble';
-import { passesLowercaseNameGate, passesProperNounGate, retypeByShape } from './filters';
+import { extendsNameByLowercaseWords, passesLowercaseNameGate, passesLowercasePlaceGate, passesProperNounGate, retypeByShape } from './filters';
 import { detectKnown, type KnownValue } from './gazetteer';
 import { isGenericPhrase, isProductLike, isPublicTerm } from './public-terms';
 import { Vault } from './vault';
@@ -285,9 +285,17 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
       tokenHits = (await detectNer(titleCaseCapsRuns(text), opts.ner!)).map((e) => retypeByShape(trimEntity(text, { ...e, text: text.slice(e.start, e.end) }))).filter(keepModelHit);
     }
     if (useToken && text.length <= LOWERCASE_PASS_MAX && /(?<![\p{L}\p{N}])\p{Ll}{2,}/u.test(text)) {
-      const lower = (await detectNer(capitalizeLowercaseWords(text), opts.ner!))
+      const caps = (await detectNer(capitalizeLowercaseWords(text), opts.ner!))
         .map((e) => trimEntity(text, { ...e, text: text.slice(e.start, e.end) }))
-        .filter((e) => e.type === 'PERSON' && !/\p{Lu}/u.test(e.text) && notAllowed(e) && !isPublic(e) && passesLowercaseNameGate(e, text))
+        .filter((e) => (e.type === 'PERSON' || e.type === 'LOCATION') && notAllowed(e) && !isPublic(e));
+      // Half-lowercase names ("steve Eismann"): the cased pass finds only "Eismann"; take the whole name.
+      for (const w of caps) {
+        if (w.type !== 'PERSON' || w.score < 0.95) continue;
+        const i = tokenHits.findIndex((t) => t.type === 'PERSON' && extendsNameByLowercaseWords(w, t, text));
+        if (i >= 0) tokenHits[i] = { ...tokenHits[i], start: w.start, end: w.end, text: w.text, score: Math.min(tokenHits[i].score, w.score) };
+      }
+      const lower = caps
+        .filter((e) => !/\p{Lu}/u.test(e.text) && (e.type === 'PERSON' ? passesLowercaseNameGate(e, text) : passesLowercasePlaceGate(e, text)))
         .filter((e) => !tokenHits.some((t) => e.start < t.end && t.start < e.end));
       tokenHits.push(...lower);
     }
@@ -301,7 +309,7 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
       spanHits = (await opts.spanNer(text)).map((e) => retypeByShape(trimEntity(text, { ...e, source: 'ner' as const }))).filter(keepModelHit);
     }
     if (useToken && opts.spanNer) {
-      ({ accepted: nerAccepted, uncertain: nerLow } = combineModels(tokenHits, spanHits, ens));
+      ({ accepted: nerAccepted, uncertain: nerLow } = combineModels(tokenHits, spanHits, ens, text));
     } else if (useToken) {
       nerAccepted = tokenHits.filter((e) => e.score >= settings.nerThreshold);
       nerLow = tokenHits.filter((e) => e.score < settings.nerThreshold);

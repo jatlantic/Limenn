@@ -3,6 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { captureTree, renderTree, treeText } from '../src/shared/answer-format';
 
 describe('answer structure', () => {
+  it('builds only known tags from a tree a chat page sent', () => {
+    const box = document.createElement('div');
+    const bad = [{ t: 'script', c: ['alert(1)'] }, { t: 'img', c: [] }, { t: 'p', c: 'x' }, null, { t: 'ul', c: [{ t: 'li', c: ['ok'] }] }] as never;
+    renderTree(bad, box, (s, into) => into.appendChild(document.createTextNode(s)));
+    expect(box.innerHTML).toBe('alert(1)<ul><li>ok</li></ul>');
+  });
+
   it('keeps lists, headings, tables and code, drops site buttons, rebuilds without injecting HTML', () => {
     const src = document.createElement('div');
     src.innerHTML = '<h2>Plan</h2><p>Write to <strong>Lukas</strong>:</p><ul><li>one</li><li>two &lt;img src=x onerror=alert(1)&gt;</li></ul><table><tbody><tr><th>Name</th></tr><tr><td>[PERSON-1]</td></tr></tbody></table><pre><code>x = 1</code></pre><button>Copy</button>';

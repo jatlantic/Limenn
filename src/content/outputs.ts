@@ -120,25 +120,39 @@ export function fetchOutput(selector: string, key: string): Promise<{ name: stri
   });
 }
 
-const b64 = (bytes: Uint8Array) => {
+export const b64 = (bytes: Uint8Array) => {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 };
 
-/** Fill the real values into a file (engine) and save the copy ("… (limenn).pdf") from this page. */
-export async function rehydrateBytes(name: string, bytes: Uint8Array): Promise<{ ok: true; name: string; restored: number } | { ok: false; error: string }> {
-  const r = await chrome.runtime.sendMessage({ type: 'limenn:restore-file', name, b64: b64(bytes) }).catch((e: Error) => ({ ok: false, error: e.message }));
-  if (!r?.ok) return { ok: false, error: r?.error ?? 'could not be filled in' };
-  if (!r.restored) return { ok: false, error: r.unknown?.length ? 'its placeholders belong to another conversation' : 'no placeholders in it' };
-  const out = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0));
+type Restored = { ok?: boolean; error?: string; name: string; b64: string; restored: number; unknown?: string[] };
+
+/** Why an engine restore gave nothing to save, or null when it did. */
+export function restoreProblem(r: Restored | null | undefined): string | null {
+  if (!r?.ok) return r?.error ?? 'could not be filled in';
+  if (!r.restored) return r.unknown?.length ? 'its placeholders belong to another conversation' : 'no placeholders in it';
+  return null;
+}
+
+/** Save restored bytes (base64) under `name` from this page. */
+export function saveB64(name: string, data: string) {
+  const out = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([out as BlobPart]));
-  const a = Object.assign(document.createElement('a'), { href: url, download: r.name });
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
   a.dataset.limenn = '1';
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Fill the real values into a file (engine) and save the copy ("… (limenn).pdf") from this page. */
+export async function rehydrateBytes(name: string, bytes: Uint8Array): Promise<{ ok: true; name: string; restored: number } | { ok: false; error: string }> {
+  const r = await chrome.runtime.sendMessage({ type: 'limenn:restore-file', name, b64: b64(bytes) }).catch((e: Error) => ({ ok: false, error: e.message }));
+  const problem = restoreProblem(r);
+  if (problem) return { ok: false, error: problem };
+  saveB64(r.name, r.b64);
   return { ok: true, name: r.name, restored: r.restored };
 }
 

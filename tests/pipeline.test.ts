@@ -93,3 +93,60 @@ describe('model gate and ensemble', () => {
     expect(r.uncertain.map((x) => x.type)).toEqual(['ID_NUMBER']);
   });
 });
+
+describe('names typed partly in lowercase', () => {
+  // A stand-in for the cased name model: tags known names only when they are capitalised, like the real one.
+  const NAMES = new Set(['Steve', 'Eismann', 'Maria']);
+  const ner = async (t: string) => {
+    let prev = false;
+    return (t.match(/\S+/g) ?? []).map((word) => {
+      const hit = NAMES.has(word);
+      const entity = hit ? (prev ? 'I-PER' : 'B-PER') : 'O';
+      prev = hit;
+      return { word, entity, score: 0.999 };
+    });
+  };
+  const s = { ...DEFAULT_SETTINGS, enableJev: false };
+  it('takes the whole name when only the surname is capitalised', async () => {
+    const r = await redact('tell me about steve Eismann', { settings: s, vault: new Vault(), ner });
+    expect(r.clean).toBe('tell me about [PERSON-1]');
+  });
+  it('takes a lowercase first name after a relation word, not everyday words', async () => {
+    expect((await redact('and his wife maria lives here', { settings: s, vault: new Vault(), ner })).clean).toBe('and his wife [PERSON-1] lives here');
+    expect((await redact('the meeting is about Eismann', { settings: s, vault: new Vault(), ner })).clean).toBe('the meeting is about [PERSON-1]');
+  });
+  it('the span model can widen a name too', async () => {
+    const spanNer = async (t: string) => [{ type: 'PERSON' as const, start: t.indexOf('steve'), end: t.length, text: 'steve Eismann', score: 0.96, source: 'ner' as const }];
+    const r = await redact('tell me about steve Eismann', { settings: { ...s, enableNer: true }, vault: new Vault(), ner: async (t) => (await ner(t.replace('Steve', 'steve'))), spanNer });
+    expect(r.clean).toBe('tell me about [PERSON-1]');
+  });
+});
+
+describe('names remembered within a chat', () => {
+  const NAMES = new Set(['Steve', 'Eismann']);
+  const ner = async (t: string) => {
+    let prev = false;
+    return (t.match(/\S+/g) ?? []).map((word) => {
+      const hit = NAMES.has(word);
+      const entity = hit ? (prev ? 'I-PER' : 'B-PER') : 'O';
+      prev = hit;
+      return { word, entity, score: 0.999 };
+    });
+  };
+  const s = { ...DEFAULT_SETTINGS, enableJev: false };
+  it('catches the first name or surname alone, in any case, in later messages', async () => {
+    const vault = new Vault();
+    await redact('tell me about steve Eismann', { settings: s, vault, ner });
+    expect((await redact('what does steve think about it?', { settings: s, vault })).clean).toBe('what does [PERSON-1-FIRST] think about it?');
+    expect((await redact('is eismann still podcasting', { settings: s, vault })).clean).toBe('is [PERSON-1-SURNAME] still podcasting');
+  });
+});
+
+describe('lowercase places', () => {
+  const ner = async (t: string) => (t.match(/\S+/g) ?? []).map((word) => ({ word, entity: word === 'Zug' ? 'B-LOC' : 'O', score: 0.995 }));
+  const s = { ...DEFAULT_SETTINGS, enableJev: false };
+  it('takes a lowercase town after a place word only', async () => {
+    expect((await redact('we live in zug now', { settings: s, vault: new Vault(), ner })).clean).toBe('we live in [LOCATION-1] now');
+    expect((await redact('zug is nice', { settings: s, vault: new Vault(), ner })).clean).toBe('zug is nice');
+  });
+});

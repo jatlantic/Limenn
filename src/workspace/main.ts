@@ -19,6 +19,8 @@ import { openSettingsAt } from '../shared/contact';
 import { ICON } from '../shared/icons';
 import { type ANode, renderTree } from '../shared/answer-format';
 import { bindModeSwitch, type Mode, modeSwitchHtml, sendLabel } from '../shared/mode';
+import { restoreProblem, saveB64 } from '../content/outputs';
+import { nameNeighbours } from '../pii/filters';
 
 type Site = SiteAdapter['id'];
 interface Turn {
@@ -35,6 +37,8 @@ interface Turn {
   viaBar?: boolean;
   /** Sent with protection switched off. */
   unprotected?: boolean;
+  /** Words right next to a protected name that were not protected ("steve" in "steve [PERSON-1]"): one click adds them. */
+  suggest?: { text: string; protected?: boolean }[];
   /** The message went out with earlier turns as context in front of it (so the shown text starts after '---'). */
   hadContext?: boolean;
   /** Held back by the leak guard: what still looks personal, per document, for the user to decide on. */
@@ -179,7 +183,7 @@ async function render() {
               ? `<div class="status error"><span class="dot"></span>held back: ${reviewCount(t)} thing${reviewCount(t) === 1 ? '' : 's'} in the cleaned text still look${reviewCount(t) === 1 ? 's' : ''} personal. Nothing was sent.</div>${reviewHtml(t)}`
               : t.unprotected
                 ? `<div class="status unprotected"><span class="dot"></span>protection off · sent to ${LABEL[t.site]} unchanged</div>`
-                : `<div class="status done"><span class="dot"></span>Limenn is done. Local cleanup complete. ${t.protectedCount ?? 0} value${t.protectedCount === 1 ? '' : 's'} protected. <button data-show-clean="${t.id}" title="Show exactly what was sent, with placeholders">what ${LABEL[t.site]} saw</button></div>`;
+                : `<div class="status done"><span class="dot"></span>Limenn is done. Local cleanup complete. ${t.protectedCount ?? 0} value${t.protectedCount === 1 ? '' : 's'} protected. <button data-show-clean="${t.id}" title="Show exactly what was sent, with placeholders">what ${LABEL[t.site]} saw</button></div>${suggestHtml(t)}`;
       const ai =
         t.answer || t.raw
           ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>${t.done ? '' : `<span class="ai-busy" title="${LABEL[t.site]} is still writing"><i></i><i></i><i></i></span> writing`}</div><div class="text${t.blocks?.length ? ' md' : ''}" data-answer="${t.id}">${t.blocks?.length ? '' : await answerHtml(t)}</div>${t.done ? `<div class="ai-actions"><button class="btn sm primary" data-copy="${t.id}" title="Copy the answer with your real data filled in">copy with your real data</button><button class="btn sm ghost" data-copy-raw="${t.id}" title="Copy the answer as the AI wrote it, with placeholders">copy as ${LABEL[t.site]} wrote it</button></div>` : ''}${filesHtml(t)}</div>`
@@ -304,6 +308,12 @@ async function send() {
   }
 }
 
+/** "Next to a name, not protected: steve +": words that are probably part of a name, added to the protected list in one click. */
+const suggestHtml = (t: Turn) =>
+  t.suggest?.length
+    ? `<div class="status suggest">next to a name, not protected:${t.suggest.map((w, k) => (w.protected ? `<span class="ok" title="Replaced with a placeholder in your next messages">${esc(w.text)} ✓</span>` : `<button class="chip-add" data-suggest="${t.id}:${k}" title="Protect “${esc(w.text)}” from now on, in every message and file" aria-label="Protect ${esc(w.text)} from now on">${esc(w.text)} +</button>`)).join('')}</div>`
+    : '';
+
 /** Take over what the background reports about a message: cleaned text, whether it went out, or what held it back. */
 function applyResult(turn: Turn, job: JobState, hadContext: boolean) {
   const p = job.items.find((i) => i.kind === 'prompt');
@@ -311,6 +321,12 @@ function applyResult(turn: Turn, job: JobState, hadContext: boolean) {
   // Show only the new message, not the context block sent along with it.
   turn.clean = p ? (hadContext ? p.clean.slice(p.clean.indexOf('---\n\n') + 5) : p.clean) : '';
   turn.protectedCount = job.items.reduce((a, i) => a + i.entities.length, 0);
+  if (p && !job.unprotected) {
+    const from = hadContext ? p.original.indexOf('---\n\n') + 5 : 0;
+    turn.suggest = nameNeighbours(p.original, p.entities, 3)
+      .filter((w) => p.original.indexOf(w, from) >= from)
+      .map((text) => ({ text }));
+  }
   turn.status = job.status === 'sent' ? 'sent' : job.status === 'error' ? 'error' : 'cleaned';
   turn.error = job.error;
   turn.review = undefined;
@@ -494,6 +510,16 @@ new ResizeObserver(() => document.body.style.setProperty('--ws-top-h', `${docume
 $('new-chat').insertAdjacentHTML('afterbegin', ICON.plus);
 setHistoryOpen(WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false);
 $('history-btn').addEventListener('click', () => setHistoryOpen($('history').hidden === true));
+// The window got narrow (e.g. the details panel opened beside it): the sidebar would cover the chat, so close it;
+// wide again: back to how the user left it.
+WIDE.addEventListener('change', () => setHistoryOpen(WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false));
+$('prompt').addEventListener('focus', () => chrome.runtime.sendMessage({ type: 'limenn:warm', span: true }).catch(() => {}), { once: true });
+if (IS_MAC_APP) {
+  $('empty-intro').textContent =
+    'Write here instead of in ChatGPT, Claude or Grok. Limenn removes names, numbers and other personal data on this Mac, sends the clean request through your own account inside the app, and shows the answer here with your real data filled back in.';
+  for (const b of document.querySelectorAll<HTMLElement>('.sites [data-site]')) b.title = `Needs you to be signed in to ${b.firstChild?.textContent} in the list on the left`;
+}
+if (IS_MAC_APP) $('history-note').textContent = 'Chats live only in the app\'s memory and are deleted when limenn quits.';
 document.addEventListener('keydown', (e) => e.key === 'Escape' && !WIDE.matches && setHistoryOpen(false));
 $('history-list').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-thread]')?.dataset.thread;
@@ -710,6 +736,16 @@ $('thread').addEventListener('click', async (e) => {
     save();
     return void render();
   }
+  if (el.dataset.suggest) {
+    const [tid, k] = el.dataset.suggest.split(':');
+    const w = thread.turns.find((t) => t.id === tid)?.suggest?.[+k];
+    if (!w || w.protected) return;
+    await addProtected(makeRule('words', w.text, 'PERSON'));
+    w.protected = true;
+    save();
+    toast(`“${w.text}” is protected from now on.`);
+    return void render();
+  }
   if (el.dataset.rehydrate) {
     const id = el.dataset.rehydrate;
     const [tid, key] = [id.slice(0, id.indexOf('|')), id.slice(id.indexOf('|') + 1)];
@@ -719,8 +755,12 @@ $('thread').addEventListener('click', async (e) => {
     render();
     const r = await chrome.runtime.sendMessage({ type: 'limenn:workspace:rehydrate', site: turn.site, key }).catch((e: Error) => ({ ok: false, error: e.message }));
     rehydrating.delete(id);
-    if (r?.ok) turn.saved = { ...turn.saved, [key]: r.name };
-    else toast(`Could not rehydrate: ${r?.error ?? 'unknown error'}`, true);
+    const problem = restoreProblem(r);
+    if (problem) toast(`Could not rehydrate: ${problem}`, true);
+    else {
+      saveB64(r.name, r.b64);
+      turn.saved = { ...turn.saved, [key]: r.name };
+    }
     save();
     return void render();
   }

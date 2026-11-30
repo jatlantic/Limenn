@@ -11,7 +11,7 @@ import { PLACEHOLDER_RE, placeholderId, type VaultData } from '../pii/vault';
 import { pickAdapter } from './adapters';
 import { mountOverlay } from './overlay';
 import { type ANode, captureTree } from '../shared/answer-format';
-import { findOutputs, outputSelector, rehydrateOutput } from './outputs';
+import { b64, fetchOutput, findOutputs, outputSelector } from './outputs';
 import { IS_MAC_APP } from '../shared/platform';
 
 const found = pickAdapter(location.href);
@@ -587,9 +587,13 @@ chrome.runtime.onMessage.addListener((msg: ContentRequest | { type: 'limenn:job'
     overlay?.syncRaw(msg.on);
     return false;
   }
-  if ((msg as { type: string }).type === 'limenn:rehydrate-output') {
-    // From the workspace: get a file the AI made from this page and save its copy with the real values.
-    rehydrateOutput(outputSelector(site.selectors.outputDownload), (msg as unknown as { key: string }).key).then((r) => sendResponse(r as unknown as ContentResponse));
+  if ((msg as { type: string }).type === 'limenn:fetch-output') {
+    // From the workspace: hand over a file the AI made, as the site gives it (placeholders only). The real values
+    // are filled in by limenn's own pages, never in the chat page.
+    fetchOutput(outputSelector(site.selectors.outputDownload), (msg as unknown as { key: string }).key).then(
+      ({ name, bytes }) => sendResponse({ ok: true, name, b64: b64(bytes) } as unknown as ContentResponse),
+      (e: Error) => sendResponse({ ok: false, error: e.message } as unknown as ContentResponse),
+    );
     return true;
   }
   if ((msg as { type: string }).type === 'limenn:deliver') {
@@ -614,7 +618,8 @@ chrome.runtime.onMessage.addListener((msg: ContentRequest | { type: 'limenn:job'
   let last = '';
   const report = () => {
     const t = document.title.replace(/\s*[-–|]\s*(?:Claude|ChatGPT|Grok)\s*$/i, '').trim();
-    if (!t || t === last || /^(?:Claude|ChatGPT|Grok|New chat|Neuer Chat)$/i.test(t)) return;
+    // The site's own name or slogan ("ChatGPT: Chat, Work, Create & Code with AI") on its start page is not a chat title.
+    if (!t || t === last || location.pathname === '/' || /^(?:Claude|ChatGPT|Grok|New chat|Neuer Chat)$/i.test(t) || /^(?:Claude|ChatGPT|Grok)\s*[:|–-]/i.test(t)) return;
     last = t;
     chrome.runtime.sendMessage({ type: 'limenn:chat-title', title: t }).catch(() => {});
   };

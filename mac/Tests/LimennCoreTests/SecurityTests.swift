@@ -106,6 +106,33 @@ private func tempDir() throws -> URL {
         #expect(out.contains("a.pdf"))
     }
 
+    @Test func answerStructureKeepsKnownTagsOnly() throws {
+        let ok = try SiteMessages.inbound(#"{"type":"limenn:answer","jobId":"a","text":"x","blocks":[{"t":"ul","c":[{"t":"li","c":["[PERSON-1]"]}]}]}"#)
+        #expect(ok.contains(#""t":"li""#))
+        for bad in [#"[{"t":"script","c":["x"]}]"#, #"[{"t":"p","c":"x"}]"#, #"[{"t":"img","c":[],"src":"x"}]"#, #"[1]"#] {
+            #expect(throws: (any Error).self) { try SiteMessages.inbound(#"{"type":"limenn:answer","jobId":"a","text":"x","blocks":\#(bad)}"#) }
+        }
+        let deep = String(repeating: #"{"t":"p","c":["#, count: 60) + String(repeating: "]}", count: 60)
+        #expect(throws: (any Error).self) { try SiteMessages.inbound(#"{"type":"limenn:answer","jobId":"a","text":"x","blocks":[\#(deep)]}"#) }
+    }
+
+    @Test func outputsTitleAndSiteError() throws {
+        let files = try SiteMessages.inbound(#"{"type":"limenn:answer-outputs","jobId":"a","files":[{"key":"Letter#0","label":"Letter","format":"DOCX","seen":1,"el":{}}]}"#)
+        #expect(files.contains("Letter#0") && !files.contains(#""el""#))
+        #expect(try SiteMessages.inbound(#"{"type":"limenn:chat-title","title":"Letter to [PERSON-1]"}"#).contains("PERSON-1"))
+        #expect(try SiteMessages.inbound(#"{"type":"limenn:answer-status","jobId":"a","why":"","siteError":"limit reached"}"#).contains("limit reached"))
+    }
+
+    @Test func fetchOutputOutAndBack() throws {
+        let out = try SiteMessages.outbound(#"{"type":"limenn:fetch-output","key":"Letter#0","vault":{"x":1}}"#)
+        #expect(out.contains("Letter#0") && !out.contains("vault"))
+        let back = try SiteMessages.reply(to: out, #"{"ok":true,"name":"a.docx","b64":"UEsDBA==","extra":1}"#)
+        #expect(back?.contains("UEsDBA==") == true && back?.contains("extra") == false)
+        #expect(throws: (any Error).self) { try SiteMessages.reply(to: out, #"{"ok":true,"name":"a","b64":"<script>"}"#) }
+        // Other replies pass unchanged.
+        #expect(try SiteMessages.reply(to: #"{"type":"limenn:ping"}"#, #"{"ok":true}"#) == #"{"ok":true}"#)
+    }
+
     @Test func outboundRejectsOtherTypes() {
         #expect(throws: (any Error).self) { try SiteMessages.outbound(#"{"type":"limenn:job","job":{}}"#) }
         #expect(throws: (any Error).self) { try SiteMessages.outbound(#"{"type":"limenn:vault-changed"}"#) }

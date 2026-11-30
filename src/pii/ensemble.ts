@@ -5,6 +5,7 @@
 //  - one model alone, above "low" but below "high"          → uncertain (goes to Jev, if enabled)
 // When both found the same entity, the boundaries come from the model that is stronger for that type:
 // BERT for PERSON / ORG / LOCATION, the span model for everything else (dates, IDs, addresses…).
+import { extendsNameByLowercaseWords } from './filters';
 import type { Entity, EntityType } from './types';
 
 export interface EnsembleThresholds {
@@ -31,7 +32,7 @@ export const DEFAULT_ENSEMBLE: EnsembleThresholds = {
 const TOKEN_MODEL_TYPES = new Set<EntityType>(['PERSON', 'ORG', 'LOCATION']);
 const overlaps = (a: Entity, b: Entity) => a.start < b.end && b.start < a.end;
 
-export function combineModels(token: Entity[], span: Entity[], t: EnsembleThresholds): { accepted: Entity[]; uncertain: Entity[] } {
+export function combineModels(token: Entity[], span: Entity[], t: EnsembleThresholds, text?: string): { accepted: Entity[]; uncertain: Entity[] } {
   const accepted: Entity[] = [];
   const uncertain: Entity[] = [];
   const usedToken = new Set<Entity>();
@@ -42,7 +43,9 @@ export function combineModels(token: Entity[], span: Entity[], t: EnsembleThresh
     if (partner) {
       usedToken.add(partner);
       // Type-routing: boundaries from the model that is stronger for this type.
-      accepted.push(TOKEN_MODEL_TYPES.has(s.type) ? { ...partner, score: Math.max(partner.score, s.score) } : { ...s, score: Math.max(partner.score, s.score) });
+      // Except a name the span model reads further into lowercase words ("steve Eismann" vs "Eismann"): take the whole name.
+      const wider = s.type === 'PERSON' && text != null && extendsNameByLowercaseWords(s, partner, text);
+      accepted.push(TOKEN_MODEL_TYPES.has(s.type) && !wider ? { ...partner, score: Math.max(partner.score, s.score) } : { ...s, score: Math.max(partner.score, s.score) });
       continue;
     }
     const high = t.spanHigh[s.type] ?? t.spanHighDefault;

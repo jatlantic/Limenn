@@ -1,8 +1,8 @@
 // limenn Mac app: what the chat-site script (src/content/main.ts) needs of the extension APIs, inside a chat view.
 // Injected by the app into a private WebKit content world, so the site's own JavaScript can neither see this
 // object nor the message handler behind it. Deliberately minimal: no storage (the placeholder vault never
-// enters a chat view, answers are restored in limenn's own workspace) and only the few messages the native
-// side accepts from a chat view (answer, answer-status, status).
+// enters a chat view, answers and files are restored in limenn's own pages) and only the few messages the native
+// side accepts from a chat view (answer, answer-status, answer-outputs, chat-title, status; see SiteMessages.swift).
 type Listener = (msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => unknown;
 interface Handler {
   postMessage(body: string): Promise<unknown>;

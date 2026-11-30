@@ -18,7 +18,9 @@ limenn.app (App Sandbox, hardened runtime)
 │   ← src/host/mac-shim.ts provides chrome.* on top of the Bridge
 └─ chat sites (one WKWebView each, own persistent WKWebsiteDataStore)
     src/content/main.ts in a private WKContentWorld ("limenn"), with src/host/mac-site-shim.ts:
-    delivery + answer watching only; no bar, no vault. Traffic filtered by SiteMessages.
+    delivery, answer watching (text and structure), chat title, the AI's files
+    (handed over as the site gives them, placeholders only; filled in by the engine, saved from the workspace); no bar,
+    no vault. Traffic filtered by SiteMessages, both ways.
 ```
 
 | Where | What |

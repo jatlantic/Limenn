@@ -146,12 +146,9 @@ code { font: 11.5px var(--mono); background: var(--accent-soft); color: var(--ac
 
 /* protection on/off */
 .top #open-workspace { margin-left: auto; }
-.top .switch { flex-shrink: 0; margin-left: 4px; margin-right: 2px; display: inline-flex; align-items: center; gap: 6px; font: 400 11px/1 var(--mono); color: var(--accent); cursor: pointer; user-select: none; }
-.switch input { appearance: none; width: 30px; height: 17px; border-radius: 99px; background: var(--red); position: relative; margin: 0; cursor: pointer; transition: background 0.15s; }
-.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
-.switch input:checked { background: var(--accent); }
-.switch input:checked::after { transform: translateX(13px); }
-body.off .switch span { color: var(--red); }
+.top .mode { margin-left: 4px; margin-right: 2px; }
+/* Narrow panel: icons only (each has its name as a tooltip). */
+@media (max-width: 460px) { .top .mode .mode-label { display: none; } }
 .protected-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
 /* Narrow side panel: drop the tagline before anything wraps or touches. */
 @media (max-width: 400px) { .brand .tag { display: none; } }

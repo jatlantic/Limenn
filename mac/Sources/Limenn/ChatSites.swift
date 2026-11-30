@@ -102,7 +102,9 @@ final class ChatSites: NSObject {
             let r = try await v.callAsyncJavaScript(
                 "if (typeof globalThis.__limennSiteDispatch !== 'function') throw new Error('Receiving end does not exist.'); return await globalThis.__limennSiteDispatch(m);",
                 arguments: ["m": filtered], in: nil, contentWorld: Self.world)
-            return r as? String
+            return try SiteMessages.reply(to: filtered, r as? String)
+        } catch let e as SiteMessages.Rejected {
+            throw BridgeError(e.description)
         } catch {
             let text = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
             if text.contains("Receiving end") { throw BridgeError("Could not establish connection. Receiving end does not exist.") }

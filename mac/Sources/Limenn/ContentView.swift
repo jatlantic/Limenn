@@ -34,7 +34,7 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { model.showReview.toggle() } label: { Label("Review", systemImage: "sidebar.right") }
+                Button { model.showReview.toggle() } label: { Label("Details", systemImage: "sidebar.right") }
                     .help("What was found, and exactly what the assistant received")
             }
         }

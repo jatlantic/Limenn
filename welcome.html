@@ -19,7 +19,7 @@
       <p class="lead">limenn replaces names, numbers and other personal details with placeholders like <code>[PERSON-1]</code> <em>before</em> anything leaves your computer, and puts the real values back into the answer.</p>
 
       <ol class="steps">
-        <li class="step">
+        <li class="step" id="step-pin">
           <span class="n">1</span>
           <div>
             <h2>pin limenn to your toolbar</h2>
@@ -33,10 +33,10 @@
             <p>The easiest and most private way: the <b>workspace</b>, limenn's own tab. Write there, choose ChatGPT, Claude or Grok, and read the answer with your real data filled back in.</p>
             <div class="row">
               <button id="open-workspace" class="btn primary" title="Open the Limenn workspace: write and read in Limenn's own tab">open the workspace ↗</button>
-              <span class="or">or write directly on the site, in the limenn bar at the top of the page:</span>
-              <button class="btn" data-site="chatgpt" title="Open chatgpt.com with the Limenn bar">ChatGPT</button>
-              <button class="btn" data-site="claude" title="Open claude.ai with the Limenn bar">Claude</button>
-              <button class="btn" data-site="grok" title="Open grok.com with the Limenn bar">Grok</button>
+              <span class="or on-site">or write directly on the site, in the limenn bar at the top of the page:</span>
+              <button class="btn on-site" data-site="chatgpt" title="Open chatgpt.com with the Limenn bar">ChatGPT</button>
+              <button class="btn on-site" data-site="claude" title="Open claude.ai with the Limenn bar">Claude</button>
+              <button class="btn on-site" data-site="grok" title="Open grok.com with the Limenn bar">Grok</button>
             </div>
             <p class="try">try: <q>I am Maria Keller, AHV 756.1234.5678.97, and need a polite letter to my landlord at Seestrasse 4, 8002 Zürich.</q></p>
           </div>
@@ -45,7 +45,7 @@
           <span class="n">3</span>
           <div>
             <h2>optional: link a folder of documents</h2>
-            <p>Contracts, letters, scans: limenn prepares them ahead of time, including scanned pages, and saves a cleaned copy in <code>limenn-prepared/</code>. Attaching them later is instant. Open the side panel and click <b>link vault folder</b>.</p>
+            <p>Contracts, letters, scans: limenn prepares them ahead of time, including scanned pages, and saves a cleaned copy in <code>limenn-prepared/</code>. Attaching them later is instant. <span id="vault-where">Open the side panel and click <b>link vault folder</b>.</span></p>
           </div>
         </li>
       </ol>

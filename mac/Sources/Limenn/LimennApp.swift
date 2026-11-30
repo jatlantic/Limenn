@@ -19,7 +19,7 @@ struct LimennApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .sidebar) {
-                Button("Show Review Panel") { delegate.model.showReview.toggle() }
+                Button("Show Details Panel") { delegate.model.showReview.toggle() }
                     .keyboardShortcut("r", modifiers: [.command, .option])
             }
             CommandGroup(replacing: .appSettings) {
