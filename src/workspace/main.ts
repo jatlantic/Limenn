@@ -41,6 +41,9 @@ interface Turn {
   review?: ReviewItem[];
   answer?: string;
   raw?: string;
+  /** Files the AI attached to this answer (PDF, Word…), and the copies with real values saved so far. */
+  outputs?: { key: string; label: string; format: string; seen: number }[];
+  saved?: Record<string, string>;
   /** The answer's structure as the site rendered it (lists, headings, tables), text with placeholders. */
   blocks?: ANode[];
   /** The chat site's own error shown while waiting for the answer ("You've reached your limit…"). */
@@ -61,6 +64,8 @@ interface Thread {
   /** Turn ids each assistant's chat has already seen; the rest is sent along as context. */
   seenBy: Partial<Record<Site, string[]>>;
   newChat: Partial<Record<Site, boolean>>;
+  /** The chat's title on the site ("Water recovery analysis"), so both can be found under the same name. */
+  title?: string;
 }
 
 const THREAD_KEY = 'limenn.wsThread';
@@ -124,6 +129,20 @@ async function answerHtml(turn: Turn): Promise<string> {
   return html + esc(turn.raw.slice(pos));
 }
 
+const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const rehydrating = new Set<string>();
+/** Files the AI attached to an answer, each with Rehydrate; a saved copy shows as "↳ name (limenn)" under it. */
+function filesHtml(t: Turn): string {
+  if (!t.outputs?.length) return '';
+  return `<div class="ai-files">${t.outputs
+    .map((f) => {
+      const id = `${t.id}|${f.key}`;
+      const done = t.saved?.[f.key];
+      return `<div class="ai-file"><span class="when" title="When it appeared">${hhmm(f.seen)}</span>${f.format ? `<span class="fmt">${esc(f.format)}</span>` : ''}<span class="nm" title="${esc(f.label)}">${esc(f.label)}</span><button class="send sm" data-rehydrate="${esc(id)}" ${rehydrating.has(id) ? 'disabled' : ''} title="Save a copy of this file with your real data filled in (on this computer)">${rehydrating.has(id) ? '…' : 'Rehydrate'}</button></div>${done ? `<div class="ai-file-done" title="Saved to your downloads">↳ ${esc(done)}</div>` : ''}`;
+    })
+    .join('')}</div>`;
+}
+
 const reviewCount = (t: Turn) => (t.review ?? []).reduce((a, i) => a + i.risks.length, 0);
 
 /** What the leak guard held back: each flagged spot in context, the cleaned text to click words in, and the choices. */
@@ -163,7 +182,7 @@ async function render() {
                 : `<div class="status done"><span class="dot"></span>Limenn is done. Local cleanup complete. ${t.protectedCount ?? 0} value${t.protectedCount === 1 ? '' : 's'} protected. <button data-show-clean="${t.id}" title="Show exactly what was sent, with placeholders">what ${LABEL[t.site]} saw</button></div>`;
       const ai =
         t.answer || t.raw
-          ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>${t.done ? '' : `<span class="ai-busy" title="${LABEL[t.site]} is still writing"><i></i><i></i><i></i></span> writing`}</div><div class="text${t.blocks?.length ? ' md' : ''}" data-answer="${t.id}">${t.blocks?.length ? '' : await answerHtml(t)}</div>${t.done ? `<div class="ai-actions"><button class="btn sm primary" data-copy="${t.id}" title="Copy the answer with your real data filled in">copy with your real data</button><button class="btn sm ghost" data-copy-raw="${t.id}" title="Copy the answer as the AI wrote it, with placeholders">copy as ${LABEL[t.site]} wrote it</button></div>` : ''}</div>`
+          ? `<div class="msg ai"><div class="who"><b>${LABEL[t.site]}</b>${t.done ? '' : `<span class="ai-busy" title="${LABEL[t.site]} is still writing"><i></i><i></i><i></i></span> writing`}</div><div class="text${t.blocks?.length ? ' md' : ''}" data-answer="${t.id}">${t.blocks?.length ? '' : await answerHtml(t)}</div>${t.done ? `<div class="ai-actions"><button class="btn sm primary" data-copy="${t.id}" title="Copy the answer with your real data filled in">copy with your real data</button><button class="btn sm ghost" data-copy-raw="${t.id}" title="Copy the answer as the AI wrote it, with placeholders">copy as ${LABEL[t.site]} wrote it</button></div>` : ''}${filesHtml(t)}</div>`
           : t.status === 'sent'
             ? `<div class="msg ai waiting"><div class="who"><span class="ai-busy" title="Limenn is done; the wait is on ${LABEL[t.site]}'s side"><i></i><i></i><i></i></span> ${LABEL[t.site]} is working on it</div>${t.siteError ? `<div class="status error"><span class="dot"></span>${LABEL[t.site]} says: “${esc(t.siteError)}”</div>` : ''}</div>`
             : '';
@@ -349,7 +368,17 @@ const scrollDown = () => window.scrollTo({ top: document.body.scrollHeight, beha
 
 // ---------- live updates from the engine and the chat tab ----------
 
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg.type === 'limenn:chat-title' && sender.tab?.id != null) {
+    // The chat tab this workspace drives was named by the site: use the same name here.
+    chrome.storage.session.get(WS_TABS_KEY).then((r) => {
+      const tabs = (r[WS_TABS_KEY] ?? {}) as Record<string, number>;
+      if (tabs[thread.site] !== sender.tab!.id || !thread.turns.length || thread.title === msg.title) return;
+      thread.title = msg.title;
+      save();
+    });
+    return false;
+  }
   const turn = thread.turns.find((t) => t.id === (msg.job?.id ?? msg.jobId));
   if (!turn) return false;
   if (msg.type === 'limenn:job' && turn.status === 'running') {
@@ -375,6 +404,12 @@ chrome.runtime.onMessage.addListener((msg) => {
       render();
       return false;
     }
+  }
+  if (msg.type === 'limenn:answer-outputs') {
+    turn.outputs = msg.files;
+    save();
+    render();
+    return false;
   }
   if (msg.type === 'limenn:answer-status') {
     if (!turn.answer && (msg.siteError ?? undefined) !== turn.siteError) {
@@ -437,7 +472,7 @@ function renderHistory() {
   $('history-list').innerHTML = chats
     .map((t) => {
       const first = t.turns[0];
-      const title = first ? first.prompt || first.files.join(', ') || '(document only)' : 'New chat';
+      const title = t.title || (first ? first.prompt || first.files.join(', ') || '(document only)' : 'New chat');
       const meta = first ? `${LABEL[first.site]} · ${time(t.startedAt)} · ${t.turns.length} message${t.turns.length === 1 ? '' : 's'}` : 'not started yet';
       return `<li><button data-thread="${t.id}" class="${t.id === thread.id ? 'current' : ''}" title="${t.id === thread.id ? 'This chat' : 'Open this chat'}"><span class="q">${esc(title)}</span><span class="meta">${esc(meta)}</span></button></li>`;
     })
@@ -454,11 +489,11 @@ function setHistoryOpen(open: boolean, remember = true) {
   if (open) renderHistory();
 }
 $('history-btn').innerHTML = ICON.sidebar;
-$('history-close').innerHTML = ICON.sidebar;
+// The sidebar starts below the header, whatever height the header has.
+new ResizeObserver(() => document.body.style.setProperty('--ws-top-h', `${document.querySelector('.ws-top')!.getBoundingClientRect().height}px`)).observe(document.querySelector('.ws-top')!);
 $('new-chat').insertAdjacentHTML('afterbegin', ICON.plus);
 setHistoryOpen(WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false);
 $('history-btn').addEventListener('click', () => setHistoryOpen($('history').hidden === true));
-$('history-close').addEventListener('click', () => setHistoryOpen(false));
 document.addEventListener('keydown', (e) => e.key === 'Escape' && !WIDE.matches && setHistoryOpen(false));
 $('history-list').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-thread]')?.dataset.thread;
@@ -542,7 +577,7 @@ async function addFiles(list: File[]) {
 
 // ---------- files the AI made: put the real values back ----------
 
-/** A PDF with this conversation's placeholders is the AI's work coming back: save a simple copy with the real values. */
+/** A PDF with this conversation's placeholders is the AI's work coming back: save a copy with the real values painted in. */
 async function restorePdfFile(f: File): Promise<boolean> {
   const bytes = new Uint8Array(await f.arrayBuffer());
   let bin = '';
@@ -550,7 +585,7 @@ async function restorePdfFile(f: File): Promise<boolean> {
   const r = await chrome.runtime.sendMessage({ type: 'limenn:restore-file', name: f.name, b64: btoa(bin) }).catch(() => null);
   if (!r?.ok || !r.restored) return false;
   downloadFile(r.name, Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)), 'application/pdf');
-  toast(`Saved ${r.name}: ${r.restored} value${r.restored === 1 ? '' : 's'} filled in (simple text-only copy of the PDF).`);
+  toast(`Saved ${r.name}: ${r.restored} value${r.restored === 1 ? '' : 's'} filled in${r.simple ? ' (simple text-only copy: this PDF could not be painted over)' : ''}.`);
   return true;
 }
 
@@ -672,6 +707,20 @@ $('thread').addEventListener('click', async (e) => {
     if (!risk) return;
     await addProtected(makeRule('words', risk.text, guessType(risk.text)));
     risk.protected = true;
+    save();
+    return void render();
+  }
+  if (el.dataset.rehydrate) {
+    const id = el.dataset.rehydrate;
+    const [tid, key] = [id.slice(0, id.indexOf('|')), id.slice(id.indexOf('|') + 1)];
+    const turn = thread.turns.find((t) => t.id === tid);
+    if (!turn || rehydrating.has(id)) return;
+    rehydrating.add(id);
+    render();
+    const r = await chrome.runtime.sendMessage({ type: 'limenn:workspace:rehydrate', site: turn.site, key }).catch((e: Error) => ({ ok: false, error: e.message }));
+    rehydrating.delete(id);
+    if (r?.ok) turn.saved = { ...turn.saved, [key]: r.name };
+    else toast(`Could not rehydrate: ${r?.error ?? 'unknown error'}`, true);
     save();
     return void render();
   }

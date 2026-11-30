@@ -236,7 +236,7 @@ async function restoreFile(msg: RestoreMsg): Promise<object> {
   const r = isPdfFile(msg.name) ? await restorePdf(msg.name, bytes, lookup, pdfjs) : await restoreOfficeFile(msg.name, bytes, lookup);
   let bin = '';
   for (let i = 0; i < r.bytes.length; i += 0x8000) bin += String.fromCharCode(...r.bytes.subarray(i, i + 0x8000));
-  return { name: r.name, b64: btoa(bin), restored: r.restored, unknown: r.unknown, simple: isPdfFile(msg.name) };
+  return { name: r.name, b64: btoa(bin), restored: r.restored, unknown: r.unknown, simple: !!r.simple };
 }
 
 type VaultMsg =

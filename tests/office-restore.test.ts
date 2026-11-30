@@ -45,7 +45,7 @@ describe('restoreOfficeFile', () => {
     zip.file('word/footer1.xml', '<w:ftr><w:p><w:r><w:t>[ORG-1] | draft</w:t></w:r></w:p></w:ftr>');
     zip.file('docProps/core.xml', '<cp:coreProperties><dc:title>Notice [ID-NUMBER-1]</dc:title></cp:coreProperties>');
     const r = await restoreOfficeFile('Notice_[ID-NUMBER-1].docx', await zip.generateAsync({ type: 'uint8array' }), lookup);
-    expect(r.name).toBe('Notice_Unit 12.docx');
+    expect(r.name).toBe('Notice_Unit 12 (limenn).docx');
     expect(r.restored).toBe(3);
     const out = await JSZip.loadAsync(r.bytes);
     expect(await out.file('word/document.xml')!.async('string')).toContain('Notice to Anna Müller');
@@ -58,5 +58,16 @@ describe('restoreOfficeFile', () => {
   it('keeps file names valid', () => {
     vault.placeholderFor('PERSON', 'A/B Test');
     expect(restoreFileName('[PERSON-2].xlsx', lookup)).toBe('A-B Test.xlsx');
+  });
+});
+
+describe('Excel repairs', () => {
+  it('drops a selection pane the sheet view does not have, keeps a real one', async () => {
+    const { repairXlsxPart } = await import('../src/office/restore');
+    const broken = '<sheetViews><sheetView showGridLines="0" workbookViewId="0"><selection pane="bottomLeft" activeCell="A1" sqref="A1"/></sheetView></sheetViews>';
+    expect(repairXlsxPart('xl/worksheets/sheet1.xml', broken)).toBe('<sheetViews><sheetView showGridLines="0" workbookViewId="0"><selection activeCell="A1" sqref="A1"/></sheetView></sheetViews>');
+    const ok = '<sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView>';
+    expect(repairXlsxPart('xl/worksheets/sheet1.xml', ok)).toBe(ok);
+    expect(repairXlsxPart('xl/workbook.xml', '<sheet name="KALINKA GARDENS Home Owners Association: Summary" sheetId="1"/>')).toBe('<sheet name="KALINKA GARDENS Home Owners Ass" sheetId="1"/>');
   });
 });

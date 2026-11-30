@@ -11,6 +11,7 @@ import { PLACEHOLDER_RE, placeholderId, type VaultData } from '../pii/vault';
 import { pickAdapter } from './adapters';
 import { mountOverlay } from './overlay';
 import { type ANode, captureTree } from '../shared/answer-format';
+import { findOutputs, outputSelector, rehydrateOutput } from './outputs';
 import { IS_MAC_APP } from '../shared/platform';
 
 const found = pickAdapter(location.href);
@@ -199,8 +200,22 @@ function watchAnswer(jobId: string, resume?: { before: number; t0: number }) {
     chrome.runtime.sendMessage({ type: 'limenn:answer-status', jobId, why, messages, before, chars, hidden: document.hidden, siteError: siteError() }).catch(() => {});
   };
   overlay?.aiState(jobId, 'waiting');
+  /** Files the AI attached to this answer (PDF, Word…): the workspace lists them under it with a Rehydrate button. */
+  let lastOutputs = '';
+  const sendOutputs = (el: HTMLElement | undefined) => {
+    if (!el) return;
+    const row = el.closest('[data-testid="transcript-row"], [data-testid^="conversation-turn"], article') ?? el;
+    const files = findOutputs(outputSelector(site.selectors.outputDownload), row).map(({ key, label, format, seen }) => ({ key, label, format, seen }));
+    const k = JSON.stringify(files);
+    if (k === lastOutputs) return;
+    lastOutputs = k;
+    chrome.runtime.sendMessage({ type: 'limenn:answer-outputs', jobId, files }).catch(() => {});
+  };
+  const lastMsg = () => qAll(SELECTORS.assistantMessage).slice(-1)[0] as HTMLElement | undefined;
   const finish = () => {
     finished = true;
+    // File cards often appear just after the text: look again a little later.
+    for (const ms of [1500, 5000, 15000]) setTimeout(() => sendOutputs(lastMsg()), ms);
     overlay?.aiState(jobId, 'done');
     obs.disconnect();
     clearInterval(poll);
@@ -242,6 +257,7 @@ function watchAnswer(jobId: string, resume?: { before: number; t0: number }) {
     lastDone = done;
     if (!done) overlay?.aiState(jobId, 'writing');
     chrome.runtime.sendMessage({ type: 'limenn:answer', jobId, text, raw: rawText, blocks: answerBlocks(el), done }).catch(() => {});
+    sendOutputs(el);
     if (done) finish();
   };
   const obs = new MutationObserver(() => {
@@ -571,6 +587,11 @@ chrome.runtime.onMessage.addListener((msg: ContentRequest | { type: 'limenn:job'
     overlay?.syncRaw(msg.on);
     return false;
   }
+  if ((msg as { type: string }).type === 'limenn:rehydrate-output') {
+    // From the workspace: get a file the AI made from this page and save its copy with the real values.
+    rehydrateOutput(outputSelector(site.selectors.outputDownload), (msg as unknown as { key: string }).key).then((r) => sendResponse(r as unknown as ContentResponse));
+    return true;
+  }
   if ((msg as { type: string }).type === 'limenn:deliver') {
     // From the Limenn workspace tab: put the cleaned message in, send it, follow the answer.
     deliver((msg as unknown as { job: JobState }).job, true).then(
@@ -587,3 +608,16 @@ chrome.runtime.onMessage.addListener((msg: ContentRequest | { type: 'limenn:job'
   else if (msg.type === 'limenn:lastAnswer') sendResponse(lastAnswer());
   return false;
 });
+
+// ---------- chat title (the workspace names its chats like the site does) ----------
+{
+  let last = '';
+  const report = () => {
+    const t = document.title.replace(/\s*[-–|]\s*(?:Claude|ChatGPT|Grok)\s*$/i, '').trim();
+    if (!t || t === last || /^(?:Claude|ChatGPT|Grok|New chat|Neuer Chat)$/i.test(t)) return;
+    last = t;
+    chrome.runtime.sendMessage({ type: 'limenn:chat-title', title: t }).catch(() => {});
+  };
+  new MutationObserver(report).observe(document.head ?? document.documentElement, { childList: true, subtree: true, characterData: true });
+  setTimeout(report, 1500);
+}

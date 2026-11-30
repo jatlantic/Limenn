@@ -1,7 +1,6 @@
 body { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: var(--card); }
 
 .ws-top #history-btn { margin-left: -8px; }
-body.history-open .ws-top #history-btn { display: none; }
 .ws-top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--accent); background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(10px); }
 .brand { display: flex; align-items: center; gap: 4px; }
 .brand .tag { margin-left: 8px; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 999px; }
@@ -70,8 +69,9 @@ body.off #send { background: var(--red); border-color: var(--red); }
 }
 
 /* chats sidebar (left, like ChatGPT): on wide windows it pushes the page aside instead of covering it */
-@media (min-width: 900px) { body.history-open { padding-left: 260px; } }
-.history { position: fixed; top: 0; left: 0; bottom: 0; z-index: 20; width: min(260px, 85vw); background: var(--card); border-right: 1px solid var(--accent); padding: 12px 10px; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
+/* The header runs across the whole page; the sidebar sits below it and pushes only the chat aside. */
+@media (min-width: 900px) { body.history-open { padding-left: 260px; } body.history-open .ws-top { margin-left: -260px; } }
+.history { position: fixed; top: var(--ws-top-h, 70px); left: 0; bottom: 0; z-index: 20; width: min(260px, 85vw); background: var(--card); border-right: 1px solid var(--accent); padding: 12px 10px; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
 @media (max-width: 899px) { .history { box-shadow: 24px 0 48px -28px rgba(26, 60, 255, 0.45); } }
 .history-head { display: flex; align-items: center; gap: 6px; }
 .history-head .new-chat { flex: 1; justify-content: flex-start; gap: 8px; }
@@ -140,3 +140,12 @@ body.off .box-row .hint { color: var(--red); }
 .msg .text.md th, .msg .text.md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
 .msg .text.md th { background: var(--bg); font-weight: 600; }
 .msg .text.md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+
+/* Files the AI attached to an answer, with Rehydrate */
+.ai-files { display: grid; gap: 4px; margin-top: 10px; }
+.ai-file { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); padding: 6px 6px 6px 10px; font: 13.5px var(--sans); color: var(--ink); max-width: 560px; }
+.ai-file .when { font: 400 10.5px var(--mono); color: var(--muted); }
+.ai-file .fmt { font: 600 9.5px/1 var(--mono); color: var(--accent-deep); background: var(--accent-soft); padding: 3px 5px; }
+.ai-file .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-file .send.sm { height: 28px; padding: 0 10px; font-size: 11.5px; }
+.ai-file-done { font: 12.5px var(--sans); color: var(--accent); padding-left: 14px; }

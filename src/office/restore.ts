@@ -16,6 +16,8 @@ export interface RestoreResult {
   restored: number;
   /** Placeholders found that this conversation's mapping does not know (left as they are). */
   unknown: string[];
+  /** PDF only: a text-only copy, because the original could not be painted over. */
+  simple?: boolean;
 }
 
 const decode = (s: string) =>
@@ -109,6 +111,9 @@ export function restoreXml(xml: string, lookup: Lookup): { xml: string; restored
   return { xml: out, restored: state.restored, unknown: [...state.unknown] };
 }
 
+/** "report.docx" → "report (limenn).docx": the refilled copy never has the same name as the AI's original. */
+export const limennName = (name: string) => (/ \(limenn\)(\.[^.]+)?$/.test(name) ? name : name.replace(/(\.[^.]+)?$/, (ext) => ` (limenn)${ext}`));
+
 /** File name with placeholders restored; characters a file name can't contain are replaced. */
 export function restoreFileName(name: string, lookup: Lookup): string {
   return name.replace(PLACEHOLDER_RE, (m, raw: string) => lookup(placeholderId(raw))?.value.replace(/[\\/:*?"<>|]/g, '-') ?? m);
@@ -123,9 +128,13 @@ export async function restoreOfficeFile(name: string, bytes: Uint8Array, lookup:
   for (const [path, file] of Object.entries(zip.files)) {
     if (file.dir || !/\.(?:xml|rels)$/i.test(path)) continue;
     const xml = await file.async('string');
-    if (!xml.includes('[')) continue;
-    const r = restoreXml(xml, lookup);
-    if (r.restored) zip.file(path, r.xml);
+    const fixed = repairXlsxPart(path, xml);
+    if (!fixed.includes('[')) {
+      if (fixed !== xml) zip.file(path, fixed);
+      continue;
+    }
+    const r = restoreXml(fixed, lookup);
+    if (r.restored || fixed !== xml) zip.file(path, repairXlsxPart(path, r.xml));
     restored += r.restored;
     r.unknown.forEach((u) => unknown.add(u));
   }
@@ -133,7 +142,20 @@ export async function restoreOfficeFile(name: string, bytes: Uint8Array, lookup:
   const mimetype = zip.file('mimetype');
   if (mimetype) zip.file('mimetype', await mimetype.async('string'), { compression: 'STORE' });
   const out = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
-  return { name: restoreFileName(name, lookup), bytes: out, restored, unknown: [...unknown] };
+  return { name: limennName(restoreFileName(name, lookup)), bytes: out, restored, unknown: [...unknown] };
+}
+
+/**
+ * Small Excel fixes so the copy opens without a "We found a problem with some content" prompt:
+ *  - a sheet view whose <selection> names a pane that the view does not have (seen in AI-made workbooks);
+ *  - sheet names longer than Excel's 31 characters or with characters it forbids, after real values were filled in.
+ */
+export function repairXlsxPart(path: string, xml: string): string {
+  if (/^xl\/worksheets\/[^/]+\.xml$/i.test(path))
+    return xml.replace(/<sheetView\b[^>]*?(?:\/>|>[\s\S]*?<\/sheetView>)/g, (view) => (/<pane\b/.test(view) ? view : view.replace(/(<selection\b[^>]*?)\s+pane="[^"]*"/g, '$1')));
+  if (/^xl\/workbook\.xml$/i.test(path))
+    return xml.replace(/(<sheet\b[^>]*?\sname=")([^"]*)(")/g, (_, a, name: string, b) => a + name.replace(/[\\/?*:[\]]/g, '-').slice(0, 31) + b);
+  return xml;
 }
 
 /** Does an Office file contain placeholders this conversation knows? (Decides "restore" vs "attach" on drop.) */

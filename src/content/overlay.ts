@@ -11,6 +11,7 @@ import type { SiteAdapter } from './adapters';
 import css from './overlay.css';
 import controls from '../shared/controls.css';
 import { ICON } from '../shared/icons';
+import { findOutputs, outputSelector, rehydrateOutput } from './outputs';
 import { bindModeSwitch, type Mode, modeSwitchHtml, sendLabel } from '../shared/mode';
 
 type Deliver = (job: JobState, send: boolean) => Promise<void>;
@@ -69,10 +70,9 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
         <div class="vault-foot"><span class="vault-status"></span><span class="spacer"></span><button class="link vault-manage" title="Link or manage your document folder in the side panel">Manage vault ↗</button></div>
       </div>
       <div class="outputs" hidden>
-        <div class="outputs-head"><span class="outputs-title">Outputs from ${L}</span><span class="spacer"></span><button class="link rehydrate-pick" title="Pick a file ${L} made (Word, Excel, PowerPoint or PDF) and get a copy with your real data">Rehydrate a file…</button></div>
+        <button class="outputs-head" aria-expanded="true" title="Show or hide the files ${L} made in this chat"><span class="chev" aria-hidden="true">▾</span><span class="outputs-title">Outputs from ${L}</span><span class="outputs-n"></span></button>
         <div class="outputs-list"></div>
         <div class="outputs-status" hidden></div>
-        <input type="file" class="rehydrate-input" accept=".docx,.docm,.dotx,.xlsx,.xlsm,.xltx,.pptx,.pptm,.odt,.ods,.odp,.pdf" hidden />
       </div>
       <div class="foot">
         <div class="idle-info"></div>
@@ -328,81 +328,51 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
   const outputs = $('.outputs');
   const outList = $('.outputs-list');
   const outStatus = $('.outputs-status');
-  const OUTPUT_SEL = site.selectors.outputDownload ?? 'button[aria-label^="Download "], a[download]';
-  /** Set while we press the site's own download button: its file is caught and refilled instead of saved as is. */
-  let armed: { label: string; until: number } | null = null;
-  const outputLabel = (el: Element) => (el.getAttribute('aria-label') ?? el.getAttribute('download') ?? el.textContent ?? '').replace(/^Download\s*/i, '').trim();
-  const outputButtons = () => [...document.querySelectorAll<HTMLElement>(OUTPUT_SEL)].filter((b) => outputLabel(b));
+  const outHead = $('.outputs-head');
+  const OUTPUT_SEL = outputSelector(site.selectors.outputDownload);
+  /** Copies saved so far, per listed file: shown as "↳ name (limenn)" under it. */
+  const saved = new Map<string, string>();
+  const busyKeys = new Set<string>();
+  let outOpen = store.get('outputsOpen') !== '0';
+  const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   let lastOutputs = '';
-  function scanOutputs() {
-    const labels = [...new Set(outputButtons().map(outputLabel))];
-    const key = labels.join('\n');
-    if (key === lastOutputs) return;
+  function renderOutputs(force = false) {
+    const files = findOutputs(OUTPUT_SEL);
+    const key = files.map((f) => f.key + f.format).join('|') + [...saved].join() + [...busyKeys].join() + outOpen;
+    if (key === lastOutputs && !force) return;
     lastOutputs = key;
-    outputs.hidden = !labels.length && outStatus.hidden;
-    outList.innerHTML = labels.map((l, i) => `<div class="output-item">${ICON.file}<span class="nm" title="${esc(l)}">${esc(l)}</span><button class="primary-sm rehydrate" data-i="${i}" title="Download a copy of this file with your real data filled in (on this computer)">Rehydrate</button></div>`).join('');
+    outputs.hidden = !files.length;
+    outHead.setAttribute('aria-expanded', String(outOpen));
+    $('.outputs-n').textContent = files.length ? ` · ${files.length}` : '';
+    outList.hidden = !outOpen;
+    outList.innerHTML = files
+      .map((f) => {
+        const done = saved.get(f.key);
+        return `<div class="output-item"><span class="when" title="First seen by limenn">${hhmm(f.seen)}</span>${f.format ? `<span class="fmt">${esc(f.format)}</span>` : ''}<span class="nm" title="${esc(f.label)}">${esc(f.label)}</span><button class="primary-sm rehydrate" data-key="${esc(f.key)}" ${busyKeys.has(f.key) ? 'disabled' : ''} title="Save a copy of this file with your real data filled in (on this computer)">${busyKeys.has(f.key) ? '…' : 'Rehydrate'}</button></div>${done ? `<div class="output-done" title="Saved to your downloads">↳ ${esc(done)}</div>` : ''}`;
+      })
+      .join('');
   }
-  setInterval(() => !shell.hidden && scanOutputs(), 2000);
-  const showOutStatus = (text: string, error = false) => {
-    outStatus.hidden = false;
-    outStatus.className = `outputs-status${error ? ' err' : ''}`;
-    outStatus.textContent = text;
-    outputs.hidden = false;
-  };
-  const b64 = (bytes: Uint8Array) => {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  };
-  async function rehydrate(name: string, bytes: Uint8Array) {
-    showOutStatus(`Filling in your data: ${name}…`);
-    const r = await chrome.runtime.sendMessage({ type: 'limenn:restore-file', name, b64: b64(bytes) }).catch((e: Error) => ({ ok: false, error: e.message }));
-    if (!r?.ok) return showOutStatus(`${name}: ${r?.error ?? 'could not be filled in'}`, true);
-    if (!r.restored) return showOutStatus(`${name}: no placeholders from this conversation in it${r.unknown?.length ? ` (${r.unknown.slice(0, 3).join(', ')} belong to another one)` : ''}.`, true);
-    const out = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([out as BlobPart]));
-    const a = Object.assign(document.createElement('a'), { href: url, download: r.name });
-    a.dataset.limenn = '1';
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    showOutStatus(`Saved ${r.name}: ${r.restored} value${r.restored === 1 ? '' : 's'} filled in${r.simple ? ' (simple text-only copy of the PDF)' : ''}${r.unknown?.length ? `, ${r.unknown.length} unknown placeholder${r.unknown.length === 1 ? '' : 's'} left` : ''}.`);
-  }
-  // The site saves a file by clicking a temporary <a download href="blob:…">: while armed, take its bytes instead.
-  document.addEventListener(
-    'click',
-    (e) => {
-      if (!armed || Date.now() > armed.until) return;
-      const a = (e.target as Element)?.closest?.('a[download]') as HTMLAnchorElement | null;
-      if (!a || a.dataset.limenn || !a.href) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const name = a.download || armed.label;
-      armed = null;
-      fetch(a.href)
-        .then((res) => res.arrayBuffer())
-        .then((buf) => rehydrate(name, new Uint8Array(buf)))
-        .catch((err: Error) => showOutStatus(`${name}: could not read the file (${err.message}). Download it and use "Rehydrate a file…".`, true));
-    },
-    true,
-  );
-  outList.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLElement>('.rehydrate');
-    if (!btn) return;
-    const label = [...new Set(outputButtons().map(outputLabel))][+btn.dataset.i!];
-    const site_btn = outputButtons().find((b) => outputLabel(b) === label);
-    if (!site_btn) return showOutStatus(`${label}: not found on the page any more.`, true);
-    armed = { label, until: Date.now() + 20_000 };
-    showOutStatus(`Getting ${label} from ${L}…`);
-    site_btn.click();
-    setTimeout(() => armed?.label === label && ((armed = null), showOutStatus(`${label}: ${L} did not hand over the file. Download it and use "Rehydrate a file…".`, true)), 20_000);
+  setInterval(() => !shell.hidden && renderOutputs(), 2000);
+  outHead.addEventListener('click', () => {
+    outOpen = !outOpen;
+    store.set('outputsOpen', outOpen ? '1' : '0');
+    renderOutputs(true);
   });
-  const rehydrateInput = $<HTMLInputElement>('.rehydrate-input');
-  $('.rehydrate-pick').addEventListener('click', () => rehydrateInput.click());
-  rehydrateInput.addEventListener('change', async () => {
-    for (const f of rehydrateInput.files ?? []) await rehydrate(f.name, new Uint8Array(await f.arrayBuffer()));
-    rehydrateInput.value = '';
+  outList.addEventListener('click', async (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('.rehydrate');
+    const key = btn?.dataset.key;
+    if (!key || busyKeys.has(key)) return;
+    busyKeys.add(key);
+    outStatus.hidden = true;
+    renderOutputs(true);
+    const r = await rehydrateOutput(OUTPUT_SEL, key);
+    busyKeys.delete(key);
+    if (r.ok) saved.set(key, r.name);
+    else {
+      outStatus.hidden = false;
+      outStatus.textContent = `Could not rehydrate: ${r.error}`;
+    }
+    renderOutputs(true);
   });
 
   // ---- actions ----

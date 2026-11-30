@@ -1,7 +1,7 @@
 // The protection mode, shared by the limenn bar, the workspace and the side panel:
-//   off     → messages and files go to the AI unchanged
-//   review  → cleaned on this computer, then shown to you before anything is sent
-//   protect → cleaned on this computer and sent right away
+//   off     → messages and files go to the AI unchanged                         (left, open lock)
+//   protect → cleaned on this computer and sent right away                    (middle, lock: the default)
+//   review  → protect, and also show you what the AI will see before sending  (right, shield: strongest)
 // Stored as ENABLED_KEY (false = off) plus REVIEW_KEY, so every open tab follows a change at once.
 import { ICON } from './icons';
 import { ENABLED_KEY } from './messages';
@@ -11,11 +11,11 @@ export const REVIEW_KEY = 'limenn.review';
 
 const MODES: { mode: Mode; icon: string; label: string; title: string }[] = [
   { mode: 'off', icon: ICON.lockOpen, label: 'Off', title: 'Protection off: messages and files go to the AI unchanged' },
-  { mode: 'review', icon: ICON.lock, label: 'Review', title: 'Clean on this computer, then show you what the AI will see before it is sent' },
-  { mode: 'protect', icon: ICON.shield, label: 'Protect', title: 'Clean on this computer and send right away' },
+  { mode: 'protect', icon: ICON.lock, label: 'Protect', title: 'Clean on this computer and send right away (default)' },
+  { mode: 'review', icon: ICON.shield, label: 'Protect + review', title: 'Clean on this computer, then show you what the AI will see before it is sent' },
 ];
 
-/** The 3-position switch (open lock · lock · shield), same markup in the bar and the workspace. */
+/** The 3-position switch (open lock · lock · shield = off · protect · protect + review), same in the bar and the workspace. */
 export const modeSwitchHtml = () =>
   `<div class="mode" role="radiogroup" aria-label="Protection">${MODES.map((m) => `<button type="button" role="radio" data-mode="${m.mode}" aria-checked="false" aria-label="${m.label}" title="${m.label}: ${m.title}">${m.icon}</button>`).join('')}<span class="mode-label" aria-hidden="true"></span></div>`;
 

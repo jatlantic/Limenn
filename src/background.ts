@@ -454,6 +454,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       })().then(sendResponse, (e: Error) => sendResponse({ ok: false, error: e.message }));
       return true;
 
+    // Workspace: "Rehydrate" on a file the AI attached to an answer. The chat tab fetches it and saves the copy.
+    case 'limenn:workspace:rehydrate':
+      chrome.storage.session.get(WS_TABS_KEY).then(async (r) => {
+        const tab = ((r[WS_TABS_KEY] ?? {}) as Record<string, number>)[msg.site];
+        if (tab == null) return sendResponse({ ok: false, error: 'The chat tab is closed.' });
+        sendResponse(await chrome.tabs.sendMessage(tab, { type: 'limenn:rehydrate-output', key: msg.key }).catch((e: Error) => ({ ok: false, error: e.message })));
+      });
+      return true;
+
     case 'limenn:workspace:send':
       workspaceSend(msg, sender.tab?.windowId, sender.tab?.id).then(
         (job) => sendResponse({ ok: true, job }),

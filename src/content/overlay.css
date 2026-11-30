@@ -180,14 +180,17 @@ textarea::placeholder { color: #8fa4ff; }
 :host(.off) .off-note { color: var(--red); }
 .idle-info:empty { display: none; }
 
-/* Outputs: files the AI made in this chat, with a Rehydrate button each */
-.outputs { border-top: 1px solid var(--line); padding: 8px 12px 10px; display: grid; gap: 6px; cursor: auto; }
-.outputs-head { display: flex; align-items: center; gap: 8px; font: 400 11px/1.3 var(--mono); color: var(--muted); letter-spacing: -0.2px; }
-.outputs-head .spacer { flex: 1; }
-.outputs-list { display: grid; gap: 4px; max-height: 180px; overflow: auto; }
-.output-item { display: flex; align-items: center; gap: 8px; font: 13px var(--sans); color: var(--ink); }
-.output-item svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
+/* Outputs: files the AI made in this chat, with a Rehydrate button each (collapsible) */
+.outputs { border-top: 1px solid var(--line); padding: 6px 12px 8px; display: grid; gap: 4px; cursor: auto; }
+.outputs-head { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 2px 0; font: 400 11px/1.3 var(--mono); color: var(--muted); letter-spacing: -0.2px; text-align: left; }
+.outputs-head:hover { color: var(--accent); }
+.outputs-head .chev { display: inline-block; transition: transform 0.15s; }
+.outputs-head[aria-expanded='false'] .chev { transform: rotate(-90deg); }
+.outputs-list { display: grid; gap: 2px; max-height: 200px; overflow: auto; }
+.output-item { display: flex; align-items: center; gap: 8px; font: 13px var(--sans); color: var(--ink); min-height: 26px; }
+.output-item .when { font: 400 10.5px var(--mono); color: var(--muted); flex: none; }
+.output-item .fmt { font: 600 9.5px/1 var(--mono); color: var(--accent-deep); background: var(--accent-soft); padding: 3px 5px; flex: none; }
 .output-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.outputs-status { font: 11.5px/1.35 var(--sans); color: var(--accent-deep); }
-.outputs-status.err { color: var(--red); }
+.output-done { font: 12px var(--sans); color: var(--accent); padding: 0 0 2px 46px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outputs-status { font: 11.5px/1.35 var(--sans); color: var(--red); }
 :host(.off) .outputs { display: none !important; }

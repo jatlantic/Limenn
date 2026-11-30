@@ -88,9 +88,10 @@ P1 blocks a release; P2 needs a logged defect and a decision. Run every suite in
 | WS-08 | Restart the browser, open history | Empty | P1 |
 | WS-09 | Left sidebar: **New chat**, send a message, **New chat** again, click the first chat; hide the sidebar with its icon and reload | New chat on top; chats listed newest first, current one highlighted; clicking reopens it; hidden state is remembered on wide windows; on a narrow window it slides over the page | P2 |
 | WS-10 | Answer with bullets, a heading, a table and code | Shown with the same structure as on the site; real values highlighted inside lists and tables | P1 |
-| WS-11 | Workspace in **Review** (lock): send `sample_prompt.txt` | Nothing sent; turn shows "Review: this is what <AI> will see" with the cleaned text, **Send safely** and **don't send**; Send safely sends exactly that text | P1 |
+| WS-11 | Workspace in **Protect + review** (shield, right): send `sample_prompt.txt` | Nothing sent; turn shows "Review: this is what <AI> will see" with the cleaned text, **Send safely** and **don't send**; Send safely sends exactly that text | P1 |
 | WS-12 | Start in the workspace, continue in the limenn bar on the same chat tab (open <AI> with limenn), go back | The bar message appears in the workspace thread ("in the limenn bar on <AI>") with its answer | P1 |
 | WS-13 | Hit a site limit (e.g. ChatGPT free attachment limit) | The turn shows "<AI> says: “…”" with the site's own message instead of "send button stayed disabled" | P2 |
+| WS-14 | After the first answer, compare the workspace sidebar with the site's chat list | The workspace chat has the same title as on the site | P2 |
 
 ### limenn bar (chatgpt.com, chat.openai.com, claude.ai, grok.com)
 
@@ -98,8 +99,8 @@ P1 blocks a release; P2 needs a logged defect and a decision. Run every suite in
 |---|---|---|---|
 | BAR-01 | Open each host, and one unrelated site | Bar on the 4 hosts only | P1 |
 | BAR-02 | Drag the bar; minimise to the pill and reopen | Moves, stays usable; site UI still works | P2 |
-| BAR-03 | Switch the 3-position switch to **Review** (lock), type `sample_prompt.txt` into the bar, Enter | Cleaned text lands in the site's box, not sent; "Send to <AI>" appears | P1 |
-| BAR-04 | Same in **Protect** (shield); capture POST bodies to the host | Sent; zero must-redact hits (case-insensitive); answer restored in the page | P1 |
+| BAR-03 | Switch the 3-position switch to **Protect + review** (shield, right), type `sample_prompt.txt` into the bar, Enter | Cleaned text lands in the site's box, not sent; "Send to <AI>" appears | P1 |
+| BAR-04 | Same in **Protect** (lock, middle, the default); capture POST bodies to the host | Sent; zero must-redact hits (case-insensitive); answer restored in the page | P1 |
 | BAR-05 | During BAR-04, watch the bar footer | Only the badge `N protected` on one line, with "••• <AI> is working on it" while waiting; nothing else (no "only saw placeholders", no Show raw) | P1 |
 | BAR-06 | Click the `[−]` logo; then the pill; drag the bar by the dots and the word "limenn" | Logo minimizes; pill reopens it; dragging still works; there is no separate minimize button | P2 |
 | BAR-07 | Bar footer at window widths 800 and 1400 px | No text wraps onto two lines; nothing overlaps | P2 |
@@ -186,11 +187,12 @@ Attach the contract (D-IN-01) and ask for a document. The AI only knows placehol
 
 | ID | Ask the AI for | Expected | Pri |
 |---|---|---|---|
-| D-OUT-01 | *"Write a termination letter to this employee as a Word document (.docx)."* | In the bar, **Outputs from <AI>** lists the file; **Rehydrate** downloads a copy with every placeholder replaced by the real value and reports how many. Attaching/dropping the downloaded `.docx` in the workspace does the same | P1 |
+| D-OUT-01 | *"Write a termination letter to this employee as a Word document (.docx)."* | The bar's collapsible **Outputs from <AI>** lists it with time and format (DOCX), and the workspace lists it under the answer. **Rehydrate** saves "<name> (limenn).docx" (never the same name as the original) and shows "↳ <name> (limenn).docx" under it; no long status text. "Download all" is not listed; HTML/Markdown files are not listed | P1 |
 | D-OUT-02 | *"Make an Excel sheet (.xlsx) listing every person, address and IBAN in the contract."* | Restored `.xlsx`; each cell holds the real value; numbers stay numbers | P1 |
 | D-OUT-03 | *"Make a 3-slide PowerPoint (.pptx) summarising the case."* | Restored `.pptx`, including speaker notes | P1 |
 | D-OUT-04 | Same as D-OUT-01 but OpenDocument (`.odt`) | Restored like `.docx` | P2 |
-| D-OUT-05 | *"Export it as a PDF."* | **Rehydrate** (bar) or dropping it in the workspace saves "<name> (limenn copy).pdf": text only, real values filled in, first line says the layout is not kept | P1 |
+| D-OUT-05 | *"Export it as a PDF."* | **Rehydrate** (bar) or dropping it in the workspace saves "<name> (limenn).pdf": the original layout, tables and colours unchanged, real values painted over each placeholder (white text on dark rows), long values shrunk to fit their cell; nothing runs past the margin. Takes about a second | P1 |
+| D-OUT-11 | Ask for an Excel file, Rehydrate it, open it in Excel | Opens without "We found a problem with some content" | P1 |
 | D-OUT-06 | *"Give me a CSV / Markdown table"* in the chat answer | The table in the answer shows real values (text restore); copying it gives real values | P1 |
 | D-OUT-07 | *"Write it as a code block / JSON"* | Real values restored inside the code block | P2 |
 | D-OUT-08 | Restore in a new conversation: clear the vault / start a new chat, then drop the D-OUT-01 file | Not restored; message says the placeholders belong to another conversation; no wrong values filled in | P1 |
