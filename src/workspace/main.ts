@@ -490,9 +490,22 @@ function renderHistory() {
       const first = t.turns[0];
       const title = t.title || (first ? first.prompt || first.files.join(', ') || '(document only)' : 'New chat');
       const meta = first ? `${LABEL[first.site]} · ${time(t.startedAt)} · ${t.turns.length} message${t.turns.length === 1 ? '' : 's'}` : 'not started yet';
-      return `<li><button data-thread="${t.id}" class="${t.id === thread.id ? 'current' : ''}" title="${t.id === thread.id ? 'This chat' : 'Open this chat'}"><span class="q">${esc(title)}</span><span class="meta">${esc(meta)}</span></button></li>`;
+      const pick = t.turns.length
+        ? `<input type="checkbox" data-select="${t.id}" aria-label="Select this chat" title="Select to delete"${selected.has(t.id) ? ' checked' : ''} />`
+        : '';
+      return `<li>${pick}<button data-thread="${t.id}" class="${t.id === thread.id ? 'current' : ''}" title="${t.id === thread.id ? 'This chat' : 'Open this chat'}"><span class="q">${esc(title)}</span><span class="meta">${esc(meta)}</span></button></li>`;
     })
     .join('');
+  updateClear();
+}
+
+/** Chats ticked in the sidebar; the footer button deletes these, or every chat when none is ticked. */
+const selected = new Set<string>();
+function updateClear() {
+  for (const id of selected) if (id !== thread.id && !archive.some((t) => t.id === id)) selected.delete(id);
+  const n = selected.size;
+  $('history-clear').textContent = n ? `delete ${n} selected` : 'clear all chats';
+  $('history-clear').title = n ? 'Delete the ticked chats now' : 'Delete all chats of this session now';
 }
 
 const WIDE = matchMedia('(min-width: 900px)');
@@ -521,7 +534,15 @@ if (IS_MAC_APP) {
 }
 if (IS_MAC_APP) $('history-note').textContent = 'Chats live only in the app\'s memory and are deleted when limenn quits.';
 document.addEventListener('keydown', (e) => e.key === 'Escape' && !WIDE.matches && setHistoryOpen(false));
+$('history-list').addEventListener('change', (e) => {
+  const box = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-select]');
+  if (!box) return;
+  if (box.checked) selected.add(box.dataset.select!);
+  else selected.delete(box.dataset.select!);
+  updateClear();
+});
 $('history-list').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('input[data-select]')) return;
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-thread]')?.dataset.thread;
   const found = archive.find((t) => t.id === id);
   if (!found || id === thread.id) return;
@@ -534,10 +555,20 @@ $('history-list').addEventListener('click', (e) => {
   if (!WIDE.matches) setHistoryOpen(false);
 });
 $('history-clear').addEventListener('click', async () => {
-  await chrome.storage.session.remove([HISTORY_KEY, ARCHIVE_KEY]);
-  archive = [];
+  const n = selected.size;
+  if (n) {
+    archive = archive.filter((t) => !selected.has(t.id));
+    if (selected.has(thread.id)) thread = freshThread(thread.site, true);
+  } else {
+    await chrome.storage.session.remove([HISTORY_KEY, ARCHIVE_KEY]);
+    archive = [];
+    thread = freshThread(thread.site, true); // the open chat is one of "all chats" too
+  }
+  selected.clear();
+  await save();
   renderHistory();
-  toast('All chats of this session deleted.');
+  render();
+  toast(n ? `${n} chat${n === 1 ? '' : 's'} deleted.` : 'All chats of this session deleted.');
 });
 // Messages asked in the limenn bar on the chat tab this workspace drives belong to the same conversation: show them here.
 const SITE_OF_LABEL = Object.fromEntries(ALL_SITES.map((s) => [LABEL[s], s])) as Record<string, Site>;
