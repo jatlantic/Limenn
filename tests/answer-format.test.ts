@@ -24,3 +24,21 @@ describe('answer structure', () => {
     expect(out.querySelector('button')).toBeNull();
   });
 });
+
+describe('formatted copy (3.3)', () => {
+  it('writes known tags with inline table styles and escapes every leaf', async () => {
+    const { treeHtml, textHtml } = await import('../src/shared/answer-format');
+    const tree = [
+      { t: 'h2' as const, c: ['Summary'] },
+      { t: 'ul' as const, c: [{ t: 'li' as const, c: [{ t: 'strong' as const, c: ['[PERSON-1]'] }, ' owes <R200>'] }] },
+      { t: 'table' as const, c: [{ t: 'tr' as const, c: [{ t: 'th' as const, c: ['Unit'] }, { t: 'td' as const, c: ['A & B'] }] }] },
+      { t: 'script' as never, c: ['alert(1)'] },
+    ];
+    const html = treeHtml(tree, (s) => s.replace('[PERSON-1]', 'Anna <Botha>'));
+    expect(html).toBe(
+      '<h2>Summary</h2><ul><li><strong>Anna &lt;Botha&gt;</strong> owes &lt;R200&gt;</li></ul>' +
+        '<table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th style="text-align:left">Unit</th><td>A &amp; B</td></tr></table>alert(1)',
+    );
+    expect(textHtml('a\nb\n\n<c>')).toBe('<p>a<br>b</p><p>&lt;c&gt;</p>');
+  });
+});

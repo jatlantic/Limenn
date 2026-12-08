@@ -310,7 +310,7 @@ async function deliver(job: JobState, send: boolean) {
   let message = text;
   let attached = false;
   try {
-    await attachFiles(files.map((f) => new File([f.content], f.name, { type: f.mime })));
+    await attachFiles(files.map((f) => new File([f.b64 ? (Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0)) as BlobPart) : f.content], f.name, { type: f.mime })));
     attached = files.length > 0;
   } catch {
     // Uploads need an account on some sites (ChatGPT logged out): put the cleaned documents into the message instead.

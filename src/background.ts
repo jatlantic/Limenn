@@ -1,6 +1,6 @@
 // Service worker: routes cleaning jobs between the Limenn bar (content script), the side panel and the
 // offscreen engine; persists the placeholder mapping; relays live progress to the claude.ai tab.
-import { ALLOW_KEY, HISTORY_KEY, type HistoryEntry, WS_TABS_KEY, DOCVAULT_KEY, type DocVaultState, emptyDocVault, type EngineResult, type JobInput, type JobState, JOBS_KEY, LAST_INPUT_KEY, LAST_JOB_KEY } from './shared/jobs';
+import { ALLOW_KEY, HISTORY_KEY, type HistoryEntry, WS_TABS_KEY, DOCVAULT_KEY, type DocVaultState, emptyDocVault, splitDocId, type VaultProject, type EngineResult, type JobInput, type JobState, JOBS_KEY, LAST_INPUT_KEY, LAST_JOB_KEY } from './shared/jobs';
 import { loadProtected, loadSettings, saveVault } from './shared/storage';
 import { Vault, type VaultData } from './pii/vault';
 import { VAULT_KEY } from './shared/messages';
@@ -104,10 +104,12 @@ async function patchDocVault(p: Partial<DocVaultState>) {
 async function scanDocVault() {
   const state = await docVault();
   if (!state.folder || state.status === 'scanning') return state;
+  // Mac app: projects that lost access are shown as such; the others are still scanned.
+  const lost = state.projects?.some((p) => !p.access);
   await patchDocVault({ status: 'scanning', error: undefined, progress: undefined });
   await ensureEngine();
   const res = await chrome.runtime.sendMessage({ target: 'engine', type: 'vault-scan', settings: await loadSettings() }).catch((e: Error) => ({ ok: false, error: e.message }));
-  if (res?.ok) await patchDocVault({ status: 'idle', docs: res.docs, scannedAt: Date.now(), progress: undefined });
+  if (res?.ok) await patchDocVault({ status: lost ? 'needs-permission' : 'idle', docs: res.docs, scannedAt: Date.now(), progress: undefined });
   else await patchDocVault({ status: res?.code === 'needs-permission' ? 'needs-permission' : 'error', error: res?.error, progress: undefined });
   return docVault();
 }
@@ -413,9 +415,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     case 'limenn:vault:linked':
-      // Re-authorising the same folder keeps the list; linking a new folder starts empty.
       docVault()
-        .then((s) => patchDocVault({ folder: msg.folder, access: msg.access, status: 'idle', docs: msg.keepDocs ? s.docs : [], error: undefined }))
+        .then((s) => {
+          if (Array.isArray(msg.projects)) {
+            // Mac app: the project list as the native side reports it; documents of removed projects go.
+            const projects = (msg.projects as VaultProject[]).map((p) => ({ id: String(p.id), folder: p.folder ? String(p.folder) : null, access: p.access === 'readwrite' || p.access === 'read' ? p.access : null }));
+            const ids = new Set(projects.map((p) => p.id));
+            if (!projects.length) return chrome.storage.local.set({ [DOCVAULT_KEY]: emptyDocVault() });
+            const lost = projects.some((p) => !p.access);
+            return patchDocVault({
+              projects,
+              folder: projects.map((p) => p.folder ?? '(moved)').join(', '),
+              access: projects.find((p) => p.access)?.access ?? null,
+              status: lost ? 'needs-permission' : 'idle',
+              docs: s.docs.filter((d) => ids.has(splitDocId(d.id).project ?? '')),
+              error: undefined,
+            });
+          }
+          // Re-authorising the same folder keeps the list; linking a new folder starts empty.
+          return patchDocVault({ folder: msg.folder, access: msg.access, status: 'idle', docs: msg.keepDocs ? s.docs : [], error: undefined });
+        })
         .then(scanDocVault)
         .then(sendResponse);
       return true;

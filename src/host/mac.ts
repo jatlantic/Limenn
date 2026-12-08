@@ -17,19 +17,33 @@ export const bytesToB64 = (bytes: Uint8Array): string => {
 };
 export const b64ToBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
+/** Project folders. Without `project`, file operations use the only project (older callers). */
 export const macFolder = {
-  /** Shows the native folder picker. Resolves with null when the user cancels. */
-  pick: () => macCall<MacFolderStatus | null>('fs.pick'),
+  /** Shows the native folder picker: adds a project, or picks a moved one again. Null when the user cancels. */
+  pick: (project?: string) => macCall<MacFolderStatus | null>('fs.pick', project ? { project } : {}),
   status: () => macCall<MacFolderStatus>('fs.status'),
-  unlink: () => macCall<void>('fs.unlink'),
-  list: () => macCall<MacFileEntry[]>('fs.list'),
-  read: async (path: string) => b64ToBytes(await macCall<string>('fs.read', { path })),
-  readCache: (name: string) => macCall<string | null>('fs.readCache', { name }),
-  writeCache: (name: string, data: string) => macCall<void>('fs.writeCache', { name, data }),
-  removeCache: (name: string) => macCall<void>('fs.removeCache', { name }),
-  writePrepared: (path: string, text: string) => macCall<void>('fs.writePrepared', { path, text }),
-  removePrepared: (path: string) => macCall<void>('fs.removePrepared', { path }),
+  /** Removes one project, or all without an id. */
+  unlink: (project?: string) => macCall<void>('fs.unlink', project ? { project } : {}),
+  list: (project?: string) => macCall<MacFileEntry[]>('fs.list', { project }),
+  read: async (path: string, project?: string) => b64ToBytes(await macCall<string>('fs.read', { path, project })),
+  readCache: (name: string, project?: string) => macCall<string | null>('fs.readCache', { name, project }),
+  writeCache: (name: string, data: string, project?: string) => macCall<void>('fs.writeCache', { name, data, project }),
+  removeCache: (name: string, project?: string) => macCall<void>('fs.removeCache', { name, project }),
+  writePrepared: (path: string, text: string, project?: string) => macCall<void>('fs.writePrepared', { path, text, project }),
+  removePrepared: (path: string, project?: string) => macCall<void>('fs.removePrepared', { path, project }),
 };
 
 /** Text recognition with Apple's Vision framework (German, French, Italian, English), on this Mac. */
 export const macOcr = (image: Uint8Array) => macCall<string>('ocr', { image: bytesToB64(image) });
+
+/** Admin tools of the signed-in organisation (settings page only; the server checks the admin role). */
+export interface MacOrgMembers {
+  /** The organisation's standard policy (JSON object as text). */
+  standard: string;
+  members: { id: string; email: string; role: 'admin' | 'user'; policy: string | null }[];
+}
+export const macAccount = {
+  members: () => macCall<MacOrgMembers>('account.members'),
+  /** `user` null = the organisation's standard. */
+  setPolicy: (user: string | null, settings: object) => macCall<void>('account.setPolicy', { user, settings: JSON.stringify(settings) }),
+};

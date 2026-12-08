@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, type EntityType, type Settings } from '../pii/types';
 import { Vault, type VaultData } from '../pii/vault';
 import { ALLOW_KEY, MANUAL_KEY, PROTECTED_KEY } from './jobs';
 import { SETTINGS_KEY, VAULT_KEY } from './messages';
+import { effectiveDisabled, parsePolicy, POLICY_KEY } from './policy';
 
 /**
  * The extension runs fully on this device: only the bundled NER model, never the network classifier (Jev). These
@@ -10,16 +11,22 @@ import { SETTINGS_KEY, VAULT_KEY } from './messages';
  */
 const LOCAL_ONLY = { nerModel: DEFAULT_SETTINGS.nerModel, enableJev: false, openrouterKey: '' } satisfies Partial<Settings>;
 
+/** The settings in force: the user's own, with the organisation's policy applied (it wins when locked). */
 export async function loadSettings(): Promise<Settings> {
-  const r = await chrome.storage.local.get(SETTINGS_KEY);
+  const r = await chrome.storage.local.get([SETTINGS_KEY, POLICY_KEY]);
   const stored = r[SETTINGS_KEY] as Partial<Settings> | undefined;
   // Older versions stored an OpenRouter key: don't keep a secret the extension no longer uses.
   if (stored?.openrouterKey) await saveSettings({ ...DEFAULT_SETTINGS, ...stored });
-  return { ...DEFAULT_SETTINGS, ...stored, ...LOCAL_ONLY };
+  const disabledTypes = effectiveDisabled(stored?.disabledTypes, parsePolicy(r[POLICY_KEY])).types;
+  return { ...DEFAULT_SETTINGS, ...stored, ...LOCAL_ONLY, disabledTypes };
 }
 
+/** Saves the user's own settings. While the organisation locks the type switches, the user's own choice is kept as it was. */
 export async function saveSettings(s: Settings) {
-  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...s, ...LOCAL_ONLY } });
+  const r = await chrome.storage.local.get([SETTINGS_KEY, POLICY_KEY]);
+  const own = (r[SETTINGS_KEY] as Partial<Settings> | undefined)?.disabledTypes;
+  const locked = effectiveDisabled(own, parsePolicy(r[POLICY_KEY])).locked;
+  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...s, ...LOCAL_ONLY, disabledTypes: locked ? (own ?? []) : s.disabledTypes } });
 }
 
 export async function loadVault(): Promise<Vault> {

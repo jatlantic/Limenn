@@ -67,7 +67,7 @@ function relTargets(rels: string | undefined, baseDir: string): Map<string, stri
 const XLSX_DATE_FMT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
 
 /** For each cell style index (s="…"): does it display a date? Read from xl/styles.xml. */
-function xlsxDateStyles(xml: string): boolean[] {
+export function xlsxDateStyles(xml: string): boolean[] {
   const custom = new Map<number, string>();
   for (const m of xml.matchAll(/<numFmt [^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"/g)) custom.set(+m[1], decodeXml(m[2]));
   const isDateCode = (code: string) => /[dmyhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '')) && !/^(?:General|@|0[.,0#]*%?)$/i.test(code);

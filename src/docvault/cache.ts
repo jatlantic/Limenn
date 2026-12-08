@@ -3,7 +3,8 @@
 // which takes milliseconds. Shared by the extension (File System Access API) and the desktop app (node:fs).
 import { customEntities, type ProtectedRule, wordsRules } from '../pii/custom';
 import { applyEntities, detect, keepTypesFor, statsOf, type RedactOptions } from '../pii/pipeline';
-import type { Entity, Settings } from '../pii/types';
+import type { Entity, EntityType, Settings } from '../pii/types';
+import { keepTypes as keepTypesOf } from '../shared/policy';
 import { Vault } from '../pii/vault';
 import { buildGazetteer, type KnownValue } from '../pii/gazetteer';
 import type { IndexEntry, PreparedDoc, VaultFileInfo, VaultFs, VaultIndex } from './types';
@@ -233,11 +234,16 @@ export async function loadGazetteer(fs: VaultFs): Promise<KnownValue[]> {
  * `allow` is the session's "send unchanged" list and `rules` the user's protected words and shapes; the doc's own
  * review lists are added on top.
  */
-export function applyDoc(doc: PreparedDoc, vault: Vault, session: { allow?: Iterable<string>; rules?: readonly Pick<ProtectedRule, 'kind' | 'value' | 'type'>[] } = {}) {
+export function applyDoc(
+  doc: PreparedDoc,
+  vault: Vault,
+  session: { allow?: Iterable<string>; rules?: readonly Pick<ProtectedRule, 'kind' | 'value' | 'type'>[]; disabledTypes?: EntityType[] } = {},
+) {
   if (doc.status !== 'ready') throw new Error(doc.error ?? `${doc.name} is not prepared`);
   const allow = [...(session.allow ?? []), ...(doc.allowList ?? []), ...doc.review.allow];
   const manual = customEntities(doc.text, [...wordsRules(doc.review.manual), ...(session.rules ?? [])]);
-  const keepTypes = keepTypesFor(doc.name, doc.text);
+  // Switched-off types are filtered here, not when preparing, so cached detections stay valid for any setting.
+  const keepTypes = keepTypesOf(keepTypesFor(doc.name, doc.text), session.disabledTypes);
   const entities = keepTypes ? doc.entities.filter((e) => !keepTypes.includes(e.type)) : doc.entities;
   const r = applyEntities(doc.text, entities, vault, { allow, manual, keepTypes });
   return { ...r, stats: statsOf(r.entities, r.propagated, doc.candidates, 0) };

@@ -94,6 +94,10 @@ export interface Settings {
   nextGen: 'off' | 'vault' | 'all';
   /** Document vault (beta): a linked folder whose documents are prepared ahead of time. Off by default. */
   docVault: boolean;
+  /** Types sent unchanged (switched off in "What limenn replaces"); an organisation's locked policy overrides it. */
+  disabledTypes: EntityType[];
+  /** Word, Excel and PowerPoint files go out as cleaned copies of the same file instead of text (3.1). */
+  sameFormat: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -109,4 +113,6 @@ export const DEFAULT_SETTINGS: Settings = {
   financialPolicy: 'none',
   nextGen: 'vault',
   docVault: false,
+  disabledTypes: [],
+  sameFormat: true,
 };

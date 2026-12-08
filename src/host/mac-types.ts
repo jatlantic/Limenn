@@ -9,7 +9,17 @@ export interface MacLaunch {
 }
 
 export interface MacFolderStatus {
-  /** Folder name only (never the full path). */
+  /** Folder name only (never the full path); the first project. */
+  folder: string | null;
+  access: 'readwrite' | 'read' | null;
+  /** Every linked project folder; `folder` null = moved or deleted (pick it again). */
+  projects?: MacProject[];
+  /** After a pick: the project just added (or the one already linked to that folder). */
+  added?: string;
+}
+
+export interface MacProject {
+  id: string;
   folder: string | null;
   access: 'readwrite' | 'read' | null;
 }

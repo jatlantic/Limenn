@@ -15,6 +15,11 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export function initDocVault(toast: (msg: string, error?: boolean) => void) {
   // Firefox has no folder picker, so the Document vault is a Chromium-only feature; attaching files by hand still works.
   if (!HAS_FOLDER_PICKER) return void ($('docvault').hidden = true);
+  if (IS_MAC_APP) {
+    $('dv-title').textContent = 'Projects';
+    $('dv-intro').textContent = 'Add the folders you work on, one per project. limenn prepares every document in them ahead of time (reading, scans, finding personal data), on this Mac, and saves a cleaned copy in limenn-prepared/ inside each folder. Prepared documents attach instantly.';
+    $('dv-prepared-note').textContent = 'Cleaned copies: limenn-prepared/ in each project folder.';
+  }
   let state: DocVaultState = emptyDocVault();
   let open: PreparedDoc | null = null;
 
@@ -25,15 +30,32 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
     const p = state.progress;
     $('dv-intro').hidden = linked;
     $('dv-scan').hidden = !linked;
-    $('dv-unlink').hidden = !linked;
-    $('dv-link').textContent = !linked ? 'Link vault folder' : state.status === 'needs-permission' ? 'Re-authorize folder' : 'Change folder';
-    $('dv-link').className = `btn sm ${!linked || state.status === 'needs-permission' ? 'primary' : ''}`;
+    if (IS_MAC_APP) {
+      // Several project folders: each is added, picked again or removed on its own.
+      $('dv-unlink').hidden = true;
+      $('dv-link').textContent = 'Add project';
+      $('dv-link').className = `btn sm ${linked ? '' : 'primary'}`;
+      const projects = state.projects ?? [];
+      $('dv-projects').hidden = !projects.length;
+      $('dv-projects').innerHTML = projects
+        .map((pr) => {
+          const n = state.docs.filter((d) => d.id.startsWith(`${pr.id}:`) && d.status === 'ready').length;
+          return `<li><span class="nm"><b>${esc(pr.folder ?? 'Folder moved or renamed')}</b><small>${pr.folder ? `${n} ready${pr.access === 'read' ? ' · read only' : ''}` : 'choose it again to keep using it'}</small></span>${pr.folder ? '' : `<button class="btn sm primary" data-reauth="${esc(pr.id)}">Choose again</button>`}<button class="btn ghost sm danger" data-remove="${esc(pr.id)}" title="Stop using this folder (your files stay where they are)">Remove</button></li>`;
+        })
+        .join('');
+    } else {
+      $('dv-unlink').hidden = !linked;
+      $('dv-link').textContent = !linked ? 'Link vault folder' : state.status === 'needs-permission' ? 'Re-authorize folder' : 'Change folder';
+      $('dv-link').className = `btn sm ${!linked || state.status === 'needs-permission' ? 'primary' : ''}`;
+    }
     $<HTMLButtonElement>('dv-scan').disabled = state.status === 'scanning';
     const ready = state.docs.filter((d) => d.status === 'ready').length;
     $('dv-summary').textContent = linked
       ? state.status === 'scanning'
         ? p ? `preparing ${Math.min(p.done + 1, p.total)}/${p.total}…` : 'scanning…'
-        : `${state.folder} · ${ready}/${state.docs.length} ready`
+        : IS_MAC_APP
+          ? `${state.projects?.length ?? 0} project${state.projects?.length === 1 ? '' : 's'} · ${ready}/${state.docs.length} ready`
+          : `${state.folder} · ${ready}/${state.docs.length} ready`
       : '';
     const scanning = state.status === 'scanning';
     const pct = Math.round(100 * (p?.frac ?? (p ? p.done / Math.max(1, p.total) : 0)));
@@ -43,7 +65,7 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
     $('dv-progress-label').textContent = p ? `${p.path.split('/').pop()} · ${p.label ?? 'preparing'}` : 'looking for new documents…';
     $('dv-progress-pct').textContent = p ? `${pct}%${p.total > 1 ? ` · ${Math.min(p.done + 1, p.total)}/${p.total}` : ''}` : '';
     $('dv-prepared-note').hidden = !linked || state.access !== 'readwrite';
-    const warn = state.status === 'needs-permission' ? (IS_MAC_APP ? 'limenn lost access to the vault folder (was it moved or renamed?). Click “Re-authorize folder” and choose it again.' : 'Prepared documents can still be sent. To pick up new or changed files, Chrome needs your permission again: click anywhere in this panel.') : state.status === 'error' ? `Vault error: ${state.error ?? 'unknown'}` : '';
+    const warn = state.status === 'needs-permission' ? (IS_MAC_APP ? 'limenn lost access to a project folder (was it moved or renamed?). Click “Choose again” next to it.' : 'Prepared documents can still be sent. To pick up new or changed files, Chrome needs your permission again: click anywhere in this panel.') : state.status === 'error' ? `Vault error: ${state.error ?? 'unknown'}` : '';
     if (state.status === 'needs-permission' && !IS_MAC_APP) askOnNextClick();
     $('dv-warn').hidden = !warn;
     $('dv-warn').textContent = warn;
@@ -52,7 +74,7 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
         const preparing = state.status === 'scanning' && p?.path === d.path;
         const docPct = p ? Math.round(100 * Math.min(1, Math.max(0, (p.frac ?? 0) * p.total - p.done))) : 0;
         const st = preparing ? `${docPct}%` : d.status === 'ready' ? `${d.entityCount} protected` : 'error';
-        return `<li data-id="${esc(d.id)}" title="${esc(d.error ?? 'Click to review')}"><span class="nm">${esc(d.name)}<small>${esc([d.path !== d.name ? d.path : '', d.meta].filter(Boolean).join(' · '))}</small></span><span class="st ${preparing ? 'preparing' : d.status}">${st}</span></li>`;
+        return `<li data-id="${esc(d.id)}" title="${esc(d.error ?? 'Click to review')}"><span class="nm">${esc(d.name)}<small>${esc([d.projectName ?? '', d.path !== d.name ? d.path : '', d.meta].filter(Boolean).join(' · '))}</small></span><span class="st ${preparing ? 'preparing' : d.status}">${st}</span></li>`;
       })
       .join('');
   }
@@ -104,18 +126,31 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
     );
   }
 
-  $('dv-link').addEventListener('click', async () => {
-    if (IS_MAC_APP) {
-      // The native folder picker; access is kept across restarts through a security-scoped bookmark.
-      try {
-        const picked = await macFolder.pick();
-        if (!picked?.folder || !picked.access) return;
-        await send({ type: 'limenn:vault:linked', folder: picked.folder, access: picked.access, keepDocs: state.status === 'needs-permission' && picked.folder === state.folder });
-      } catch (e) {
-        toast((e as Error).message, true);
-      }
-      return;
+  // Mac app: the native folder picker; access is kept across restarts through one security-scoped bookmark per project.
+  async function macPick(project?: string) {
+    try {
+      const picked = await macFolder.pick(project);
+      if (picked) await send({ type: 'limenn:vault:linked', projects: picked.projects ?? [] });
+    } catch (e) {
+      toast((e as Error).message, true);
     }
+  }
+  $('dv-projects').addEventListener('click', async (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-reauth],[data-remove]');
+    if (!b) return;
+    if (b.dataset.reauth) return macPick(b.dataset.reauth);
+    await macFolder.unlink(b.dataset.remove);
+    const s = await macFolder.status();
+    await send({ type: 'limenn:vault:linked', projects: s.projects ?? [] });
+    if (open && open.id.startsWith(`${b.dataset.remove}:`)) {
+      open = null;
+      renderReview();
+    }
+    toast('Project removed. Its files and the .limenn cache in it were left untouched.');
+  });
+
+  $('dv-link').addEventListener('click', async () => {
+    if (IS_MAC_APP) return macPick();
     try {
       // Re-authorize keeps the same folder; otherwise pick a new one (user gesture required for both).
       let handle = state.status === 'needs-permission' ? await loadFolderHandle() : undefined;
@@ -186,7 +221,9 @@ export function initDocVault(toast: (msg: string, error?: boolean) => void) {
   chrome.storage.local.get(DOCVAULT_KEY).then((r) => {
     state = (r[DOCVAULT_KEY] as DocVaultState | undefined) ?? emptyDocVault();
     render();
-    // Opening the panel is a good moment to pick up new files.
-    if (state.folder) send({ type: 'limenn:vault:scan' }).catch(() => {});
+    // Opening the panel is a good moment to pick up new files. The Mac app first takes the project list from the
+    // native side (it may have changed, e.g. a single linked folder from before Projects).
+    if (IS_MAC_APP) macFolder.status().then((s) => (s.projects?.length || state.folder ? send({ type: 'limenn:vault:linked', projects: s.projects ?? [] }) : null)).catch(() => {});
+    else if (state.folder) send({ type: 'limenn:vault:scan' }).catch(() => {});
   });
 }

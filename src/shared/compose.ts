@@ -1,6 +1,7 @@
 import { PREAMBLE } from '../pii/pipeline';
 import type { JobState } from './jobs';
 import type { OutgoingFile } from './messages';
+import { MIME } from '../office/mime';
 
 /**
  * What actually goes into the chat's composer: preamble + cleaned prompt, cleaned files as .txt attachments.
@@ -11,13 +12,18 @@ export function composeMessage(job: JobState, opts: { inline?: boolean } = {}): 
   const prompt = job.items.find((i) => i.kind === 'prompt');
   // A file name often is the person's name ("Lohnausweis_Muster Hans.pdf") and never goes through the detectors, so
   // protected documents leave under a neutral name; the real names stay in the workspace on this computer.
-  const files = job.items
+  const files: OutgoingFile[] = job.items
     .filter((i) => i.kind === 'file' && i.clean)
-    .map((i, n) => ({ name: job.unprotected ? i.name.replace(/\.[^.]+$/, '') + '.txt' : `document-${n + 1}.redacted.txt`, content: i.clean, mime: 'text/plain' }));
+    .map((i, n) =>
+      // A cleaned copy of the same Word/Excel/PowerPoint file when there is one; else the cleaned text.
+      !job.unprotected && i.cleanFile && MIME[i.cleanFile.ext]
+        ? { name: `document-${n + 1}.redacted.${i.cleanFile.ext}`, content: i.clean, mime: MIME[i.cleanFile.ext], b64: i.cleanFile.b64 }
+        : { name: job.unprotected ? i.name.replace(/\.[^.]+$/, '') + '.txt' : `document-${n + 1}.redacted.txt`, content: i.clean, mime: 'text/plain' },
+    );
   // Without protection there are no placeholders to explain.
   const preamble = job.unprotected ? '' : `${PREAMBLE}\n\n`;
   if (opts.inline && files.length) {
-    const docs = files.map((f) => `<document name="${f.name.replace(/\.redacted\.txt$/, '')}">\n${f.content}\n</document>`).join('\n\n');
+    const docs = files.map((f) => `<document name="${f.name.replace(/\.redacted\.\w+$/, '')}">\n${f.content}\n</document>`).join('\n\n');
     const body = prompt?.clean || 'Please review the document(s) below.';
     return { text: `${preamble}${body}\n\n${docs}`, files: [] };
   }

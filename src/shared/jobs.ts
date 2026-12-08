@@ -33,6 +33,8 @@ export interface ItemView {
   warnings: string[];
   /** Leak guard: risky-looking text that is still in the cleaned version. */
   risks?: Risk[];
+  /** Same-format upload: the cleaned copy of a Word/Excel/PowerPoint file (base64) and its extension. */
+  cleanFile?: { ext: string; b64: string };
   steps: Record<'extract' | Stage, StepState>;
 }
 
@@ -91,8 +93,24 @@ export const applyEvent = (steps: ItemView['steps'], e: StageEvent) => {
 };
 
 /** Document Vault state for the UI (chrome.storage.local: file names + counts only, no contents). */
-export interface DocVaultState {
+/** A project folder (Mac app). In the extension there is one folder and no project list. */
+export interface VaultProject {
+  id: string;
+  /** Folder name; null when limenn lost access (moved or deleted). */
   folder: string | null;
+  access: 'readwrite' | 'read' | null;
+}
+
+/** Docs of a project carry ids "<project>:<doc id>"; this splits them (no project: the extension's one folder). */
+export const splitDocId = (id: string): { project?: string; id: string } => {
+  const i = id.indexOf(':');
+  return i < 0 ? { id } : { project: id.slice(0, i), id: id.slice(i + 1) };
+};
+
+export interface DocVaultState {
+  /** Folder name (extension), or the project names joined (Mac app); null when nothing is linked. */
+  folder: string | null;
+  projects?: VaultProject[];
   access?: 'readwrite' | 'read' | null;
   status: 'idle' | 'scanning' | 'needs-permission' | 'error';
   /** `frac`: share of the whole scan done (0–1); `label`: the current step, e.g. "reading page 3/12 (OCR)". */

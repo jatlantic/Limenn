@@ -26,6 +26,22 @@ import { buildInfo, FEEDBACK_KINDS, type FeedbackKind, feedbackIssueUrl, feedbac
 import { PROTECTED_KEY } from '../shared/jobs';
 import { IS_FIREFOX, IS_MAC_APP } from '../shared/platform';
 import { addProtected, loadProtected, loadSettings, removeProtected, saveProtected, saveSettings } from '../shared/storage';
+import { macAccount, type MacOrgMembers } from '../host/mac';
+import {
+  ACCOUNT_KEY,
+  ALL_TYPES,
+  type AccountSummary,
+  effectiveDisabled,
+  JURISDICTIONS,
+  type JurisdictionId,
+  jurisdictionGaps,
+  jurisdictionTypes,
+  type OrgPolicy,
+  parseAccount,
+  parsePolicy,
+  POLICY_KEY,
+  TYPE_INFO,
+} from '../shared/policy';
 
 const NEXT_GEN = [
   { value: 'vault', label: 'For prompts and vault documents (recommended)' },
@@ -207,6 +223,139 @@ function ProtectedSection() {
   );
 }
 
+/** The account summary and the admin's policy (Mac app, signed in), kept current when the native side updates them. */
+function useOrg() {
+  const [org, setOrg] = useState<{ account: AccountSummary | null; policy: OrgPolicy | null }>({ account: null, policy: null });
+  useEffect(() => {
+    const load = () =>
+      void chrome.storage.local.get([ACCOUNT_KEY, POLICY_KEY]).then((r) => setOrg({ account: parseAccount(r[ACCOUNT_KEY]), policy: parsePolicy(r[POLICY_KEY]) }));
+    load();
+    const onChange = (c: Record<string, chrome.storage.StorageChange>) => (c[ACCOUNT_KEY] || c[POLICY_KEY]) && load();
+    chrome.storage.local.onChanged.addListener(onChange);
+    return () => chrome.storage.local.onChanged.removeListener(onChange);
+  }, []);
+  return org;
+}
+
+/** One switch per data type; a jurisdiction marks the types its law names and lists what limenn can't filter yet. */
+function TypeSwitches({ disabled, onChange, locked, jurisdiction }: { disabled: EntityType[]; onChange: (d: EntityType[]) => void; locked?: boolean; jurisdiction?: JurisdictionId }) {
+  const required = new Set(jurisdiction ? jurisdictionTypes(jurisdiction) : []);
+  const off = new Set(disabled);
+  const gaps = jurisdiction ? jurisdictionGaps(jurisdiction) : [];
+  return (
+    <VStack gap={2}>
+      <HStack gap={2} wrap="wrap">
+        <Button label="all on" variant="ghost" size="sm" isDisabled={locked} onClick={() => onChange([])} />
+        <Button label="all off" variant="ghost" size="sm" isDisabled={locked} onClick={() => onChange([...ALL_TYPES])} />
+      </HStack>
+      <Grid columns={{ minWidth: 220, max: 2 }} gap={2}>
+        {TYPE_INFO.map((t) => (
+          <CheckboxInput
+            key={t.type}
+            label={t.label}
+            description={`${t.example}${required.has(t.type) ? ' · named by the law you chose' : ''}`}
+            value={!off.has(t.type)}
+            isDisabled={locked}
+            onChange={(on) => onChange(on ? disabled.filter((x) => x !== t.type) : [...disabled, t.type])}
+          />
+        ))}
+      </Grid>
+      {jurisdiction && [...required].some((t) => off.has(t)) && (
+        <Banner status="warning" title="Some types the law names are switched off" description="They reach the assistant unchanged." />
+      )}
+      {gaps.length > 0 && <Text type="supporting" color="secondary">Not filtered yet: {gaps.join(' · ')}. Add the words you need under “Always protect”.</Text>}
+    </VStack>
+  );
+}
+
+const JURISDICTION_OPTIONS = [{ value: '', label: 'No preset' }, ...JURISDICTIONS.map((j) => ({ value: j.id, label: j.label }))];
+
+function TypesSection() {
+  const showToast = useToast();
+  const { account, policy } = useOrg();
+  const [s, setS] = useState<Settings | null>(null);
+  const [jur, setJur] = useState<JurisdictionId | ''>('');
+  useEffect(() => void loadSettings().then(setS), [policy]);
+  if (!s) return null;
+  const { locked } = effectiveDisabled(s.disabledTypes, policy);
+  const save = async (disabledTypes: EntityType[]) => {
+    setS({ ...s, disabledTypes });
+    await saveSettings({ ...(await loadSettings()), disabledTypes });
+    showToast({ body: 'Saved.', uniqueID: 'types-saved' });
+  };
+  const managedBy = account?.role === 'user' ? (account.admin || 'your admin') : 'you, as admin';
+  return (
+    <SettingsSection
+      title="What limenn replaces"
+      help="Each kind of personal data limenn finds. A kind switched off is sent to the assistant unchanged. Your own words under “Always protect” are replaced either way."
+    >
+      {locked && <Banner status="info" title={`Set by your organisation, ${account?.org ?? ''}`} description={`Managed by ${managedBy}.`} />}
+      {!locked && policy?.disabledTypes && <Text type="supporting" color="secondary">Your organisation's standard is the starting point; you can change it.</Text>}
+      {!locked && (
+        <Selector
+          label="Start from a law"
+          description="Marks the kinds of data the law names and lists those limenn can't filter yet. Nothing is switched off for you."
+          options={JURISDICTION_OPTIONS}
+          value={jur}
+          onChange={(v) => setJur((v ?? '') as JurisdictionId | '')}
+        />
+      )}
+      <TypeSwitches disabled={s.disabledTypes} onChange={save} locked={locked} jurisdiction={jur || policy?.jurisdiction} />
+    </SettingsSection>
+  );
+}
+
+/** Admins (Mac app): the organisation's standard or one member's settings, optionally locked for users. */
+function OrgSection() {
+  const showToast = useToast();
+  const [data, setData] = useState<MacOrgMembers | null>(null);
+  const [target, setTarget] = useState<string>('');
+  const [draft, setDraft] = useState<OrgPolicy>({});
+  const [error, setError] = useState('');
+  const load = () =>
+    macAccount
+      .members()
+      .then(setData)
+      .catch((e: Error) => setError(e.message));
+  useEffect(() => void load(), []);
+  useEffect(() => {
+    if (!data) return;
+    const raw = target ? data.members.find((m) => m.id === target)?.policy : data.standard;
+    setDraft(parsePolicy(raw ? JSON.parse(raw) : null) ?? {});
+  }, [data, target]);
+  if (error) return <Banner status="error" title="Organisation settings are not available" description={error} />;
+  if (!data) return null;
+  const options = [{ value: '', label: 'Everyone (organisation standard)' }, ...data.members.map((m) => ({ value: m.id, label: `${m.email}${m.role === 'admin' ? ' (admin)' : ''}` }))];
+  const save = async () => {
+    try {
+      await macAccount.setPolicy(target || null, draft);
+      await load();
+      showToast({ body: 'Saved for your organisation.', uniqueID: 'org-saved' });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <SettingsSection
+      title="Organisation settings"
+      help="As admin you set what limenn replaces for everyone, or for one person (their row overrides the standard). Locked settings can't be changed by users. Members and plan: Account in the sidebar."
+    >
+      <Selector label="Settings for" options={options} value={target} onChange={(v) => setTarget(v ?? '')} />
+      <Selector
+        label="Law"
+        options={JURISDICTION_OPTIONS}
+        value={draft.jurisdiction ?? ''}
+        onChange={(v) => setDraft({ ...draft, jurisdiction: (v || undefined) as JurisdictionId | undefined })}
+      />
+      <TypeSwitches disabled={draft.disabledTypes ?? []} onChange={(d) => setDraft({ ...draft, disabledTypes: d })} jurisdiction={draft.jurisdiction} />
+      <CheckboxInput label="Lock: users can't change these switches" value={!!draft.locked} onChange={(locked) => setDraft({ ...draft, locked })} />
+      <HStack>
+        <Button label="save for the organisation" variant="primary" onClick={save} />
+      </HStack>
+    </SettingsSection>
+  );
+}
+
 function GeneralSections() {
   const showToast = useToast();
   const [s, setS] = useState<Settings | null>(null);
@@ -253,7 +402,13 @@ function GeneralSections() {
           onChange={set('persistMapping')}
         />
         <CheckboxInput
-          label="Document vault (beta)"
+          label="Send Word, Excel and PowerPoint as cleaned copies"
+          description="The assistant gets the same file with placeholders, so layout, styles, tables and charts stay. Off: a cleaned text file. Pictures inside are sent as they are."
+          value={s.sameFormat}
+          onChange={set('sameFormat')}
+        />
+        <CheckboxInput
+          label={IS_MAC_APP ? 'Projects (beta)' : 'Document vault (beta)'}
           description="Link a folder whose documents are prepared ahead of time. Not available in Firefox."
           value={s.docVault}
           onChange={set('docVault')}
@@ -301,6 +456,17 @@ function FeedbackSection() {
   );
 }
 
+function AdminOnly() {
+  const { account } = useOrg();
+  if (account?.role !== 'admin') return null;
+  return (
+    <>
+      <Divider />
+      <OrgSection />
+    </>
+  );
+}
+
 export default function SettingsPage() {
   const version = `version ${chrome.runtime.getManifest().version} · ${IS_MAC_APP ? 'Mac app' : IS_FIREFOX ? 'Firefox' : 'Chrome'} build`;
 
@@ -330,9 +496,16 @@ export default function SettingsPage() {
             <VStack gap={1}>
               <Text type="supporting" color="accent">limenn · privacy shield</Text>
               <Heading level={1}>Settings</Heading>
-              <Text color="secondary">Everything runs on this computer. limenn makes no network requests: the detection models ship with it, and your text and files never leave this device.</Text>
+              <Text color="secondary">
+                {IS_MAC_APP
+                  ? 'Detection runs on this Mac: the models ship with limenn, and your documents and real values never leave it. limenn\'s server gets usage counts and, if development support is on, the cleaned text (see Account).'
+                  : 'Everything runs on this computer. limenn makes no network requests: the detection models ship with it, and your text and files never leave this device.'}
+              </Text>
             </VStack>
             <ProtectedSection />
+            <Divider />
+            <TypesSection />
+            {IS_MAC_APP && <AdminOnly />}
             <Divider />
             <GeneralSections />
             <Divider />

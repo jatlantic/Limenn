@@ -3,6 +3,7 @@
 // which keeps precision of the redaction high while still catching what the detectors missed.
 import { findAmounts } from './finance';
 import { hasHealthTerm } from './health';
+import type { EntityType } from './types';
 import { PLACEHOLDER_RE, type Vault } from './vault';
 
 export interface Risk {
@@ -28,17 +29,22 @@ const CHECKS: { reason: Risk['reason']; re: RegExp }[] = [
   { reason: 'name-intro', re: /\b(?:my name is|my name's|ich heisse|ich heiße|mein name ist|je m'appelle|mon nom est|mi chiamo)\s+[a-zäöüéè]{2,}(?:\s[a-zäöüéè]{2,})?\b/gi },
 ];
 
-export function residualRisks(clean: string, vault?: Vault): Risk[] {
+/** `disabled`: types the user (or their organisation) chose to send unchanged; they are not flagged either. */
+export function residualRisks(clean: string, vault?: Vault, disabled: EntityType[] = []): Risk[] {
   const text = mask(clean);
   const out: Risk[] = [];
+  const off = new Set(disabled);
+  const skip: Partial<Record<Risk['reason'], EntityType>> = { email: 'EMAIL', health: 'HEALTH', 'name-intro': 'PERSON', amount: 'FINANCIAL' };
   const add = (start: number, end: number, reason: Risk['reason']) => {
+    const type = skip[reason];
+    if (type && off.has(type)) return;
     if (out.some((r) => start < r.end && r.start < end)) return;
     out.push({ start, end, text: clean.slice(start, end), reason, severity: LOW.has(reason) ? 'low' : 'high' });
   };
 
   // Known real values of this conversation that still appear (any casing) — the strongest signal.
   for (const [id, { value, type }] of vault?.knownEntries() ?? []) {
-    if (value.length < 4) continue;
+    if (value.length < 4 || off.has(type)) continue;
     // A one-word place or organisation in lowercase is an ordinary word ("the scheme", "the trustees"), not the name
     // the detector found in a heading ("SCHEME RULES"): those only count with a capital. People's names stay
     // case-insensitive, because people type them in lowercase.

@@ -53,6 +53,8 @@ export interface IndexEntry {
   entityCount: number;
   meta: string;
   preparedAt: number;
+  /** Mac app: the project folder's name (the id then reads "<project>:<doc id>"). */
+  projectName?: string;
 }
 
 export interface VaultIndex {

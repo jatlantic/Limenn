@@ -10,17 +10,19 @@ import type { Entity } from '../pii/types';
 import { Vault, type VaultData } from '../pii/vault';
 import { isPdfFile, restorePdf } from '../office/restore-pdf';
 import { restoreOfficeFile } from '../office/restore';
-import { applyEvent, emptySteps, type EngineResult, type EngineRun, type ItemView, type JobFile, type JobState } from '../shared/jobs';
+import { cleanOfficeFile, cleanValues, extOf, isSameFormatFile, otherText, SAME_FORMAT_MAX_BYTES } from '../office/clean';
+import { applyEvent, emptySteps, splitDocId, type EngineResult, type EngineRun, type ItemView, type JobFile, type JobState } from '../shared/jobs';
 import { getClassifier, getGliner } from './model';
 import { browserVaultFs, cachedVaultFs, folderAccess, loadFolderHandle } from '../docvault/browser-fs';
 import * as browserOcr from '../ocr/browser';
 import * as macOcr from '../ocr/mac';
 import { macVaultFs } from '../docvault/mac-fs';
-import { macFolder } from '../host/mac';
+import { bytesToB64, macFolder } from '../host/mac';
 import { IS_MAC_APP } from '../shared/platform';
+import { keepTypes } from '../shared/policy';
 import { applyDoc, loadDoc, loadGazetteer, loadIndex, saveDoc, scanVault, writePreparedCopy } from '../docvault/cache';
 import { extractText } from '../docvault/extract';
-import type { DocReview, VaultFs } from '../docvault/types';
+import type { DocReview, IndexEntry, VaultFs } from '../docvault/types';
 import type { Settings } from '../pii/types';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -75,8 +77,8 @@ async function run(req: EngineRun): Promise<EngineResult> {
       ? await getGliner(modelStatus).catch(() => undefined)
       : undefined;
 
-  // Personal gazetteer from the linked vault folder (if any): catches known clients in prompts.
-  const known = await vaultFs().then(loadGazetteer, () => []);
+  // Personal gazetteer from the linked folders (if any): catches known clients in prompts.
+  const known = (await Promise.all((await vaultFolders().catch(() => [])).map((f) => loadGazetteer(f.fs).catch(() => [])))).flat();
 
   for (const item of items) {
     if (item.id.startsWith('vault-')) {
@@ -84,7 +86,8 @@ async function run(req: EngineRun): Promise<EngineResult> {
       broadcast(job);
       try {
         const t = performance.now();
-        const doc = await loadDoc(await vaultFs(), item.id.slice(6));
+        const ref = splitDocId(item.id.slice(6));
+        const doc = await loadDoc(await vaultFs(false, ref.project), ref.id);
         if (!doc) throw new Error(`${item.name} is no longer in the vault`);
         if (job.unprotected) {
           Object.assign(item, { original: doc.text, clean: doc.text, meta: doc.meta });
@@ -92,12 +95,12 @@ async function run(req: EngineRun): Promise<EngineResult> {
           broadcast(job);
           continue;
         }
-        const r = applyDoc(doc, vault, { allow, rules: req.rules });
+        const r = applyDoc(doc, vault, { allow, rules: req.rules, disabledTypes: req.settings.disabledTypes });
         const ms = Math.round(performance.now() - t);
         item.original = doc.text;
         item.meta = doc.meta;
         item.clean = r.clean;
-        item.risks = residualRisks(r.clean, vault);
+        item.risks = residualRisks(r.clean, vault, req.settings.disabledTypes);
         item.entities = r.entities;
         item.stats = r.stats;
         item.warnings.push(...doc.warnings);
@@ -115,12 +118,16 @@ async function run(req: EngineRun): Promise<EngineResult> {
       broadcast(job);
       continue;
     }
+    // Word, Excel and PowerPoint go out as a cleaned copy of the same file (3.1), when the setting is on.
+    let sameFormat: { bytes: Uint8Array; ext: string } | null = null;
     if (item.kind === 'file') {
       item.steps.extract = { status: 'running' };
       broadcast(job);
       const t = performance.now();
       try {
         const f = req.input.files[+item.id.split('-')[1]];
+        if (req.settings.sameFormat && !job.unprotected && isSameFormatFile(f.name) && (f.data.length * 3) / 4 <= SAME_FORMAT_MAX_BYTES)
+          sameFormat = { bytes: b64ToBytes(f.data), ext: extOf(f.name).slice(1) };
         let last = 0;
         const { text, meta } = await readFile(f, (_frac, label) => {
           if (Date.now() - last < 250) return;
@@ -128,7 +135,9 @@ async function run(req: EngineRun): Promise<EngineResult> {
           item.steps.extract = { status: 'running', info: label };
           broadcast(job);
         });
-        item.original = text;
+        // Text the extractor skips (charts, comments, alt text, links…) is checked too, since the copy keeps it.
+        const other = sameFormat ? await otherText(sameFormat.bytes).catch(() => '') : '';
+        item.original = other ? `${text}\n\n--- Other text in the file ---\n${other}` : text;
         item.meta = meta;
         item.steps.extract = { status: 'done', ms: Math.round(performance.now() - t), info: meta };
       } catch (e) {
@@ -152,7 +161,7 @@ async function run(req: EngineRun): Promise<EngineResult> {
       allow,
       manual: customEntities(item.original, req.rules ?? []),
       known,
-      keepTypes: item.kind === 'file' ? keepTypesFor(item.name, item.original) : undefined,
+      keepTypes: keepTypes(item.kind === 'file' ? keepTypesFor(item.name, item.original) : undefined, req.settings.disabledTypes),
       tabular: item.kind === 'file' && isSpreadsheet(item.name),
       onEvent: (e) => {
         applyEvent(item.steps, e);
@@ -160,10 +169,20 @@ async function run(req: EngineRun): Promise<EngineResult> {
       },
     });
     item.clean = r.clean;
-    item.risks = residualRisks(r.clean, vault);
+    item.risks = residualRisks(r.clean, vault, req.settings.disabledTypes);
     item.entities = r.entities;
     item.stats = r.stats;
     item.warnings.push(...r.warnings);
+    if (sameFormat) {
+      try {
+        const out = await cleanOfficeFile(sameFormat.bytes, cleanValues(r.entities));
+        item.cleanFile = { ext: sameFormat.ext, b64: bytesToB64(out.bytes) };
+        item.warnings.push(...out.warnings);
+      } catch (e) {
+        // Never a half-cleaned file: the cleaned text goes instead, as before.
+        item.warnings.push(`Sent as text instead of ${sameFormat.ext.toUpperCase()}: ${errMsg(e)}`);
+      }
+    }
     broadcast(job);
   }
 
@@ -178,12 +197,13 @@ async function run(req: EngineRun): Promise<EngineResult> {
  * The linked folder. Without folder permission (after a browser restart) the prepared results mirrored in
  * IndexedDB are used, so prepared documents can still be sent; only scanning needs `requireFolder`.
  */
-async function vaultFs(requireFolder = false): Promise<VaultFs> {
+async function vaultFs(requireFolder = false, project?: string): Promise<VaultFs> {
   if (IS_MAC_APP) {
     // The Mac app keeps folder access across restarts (security-scoped bookmark), so there is no cached-only mode.
     const s = await macFolder.status();
-    if (!s.folder || !s.access) throw Object.assign(new Error('No vault folder linked.'), { code: s.folder ? 'needs-permission' : undefined });
-    return macVaultFs(s.access);
+    const p = project ? s.projects?.find((x) => x.id === project) : s.projects?.[0];
+    if (!p?.folder || !p.access) throw Object.assign(new Error(project && !p ? 'This project was removed.' : 'No project folder linked.'), { code: p ? 'needs-permission' : undefined });
+    return macVaultFs(p.access, p.id);
   }
   const h = await loadFolderHandle();
   if (!h) throw new Error('No vault folder linked.');
@@ -191,6 +211,15 @@ async function vaultFs(requireFolder = false): Promise<VaultFs> {
   if (access) return browserVaultFs(h, access);
   if (requireFolder) throw Object.assign(new Error('Limenn needs permission to read the vault folder again.'), { code: 'needs-permission' });
   return cachedVaultFs();
+}
+
+/** Every reachable folder: each project in the Mac app, the one linked folder in the extension. */
+async function vaultFolders(requireFolder = false): Promise<{ project?: string; name?: string; fs: VaultFs }[]> {
+  if (!IS_MAC_APP) return [{ fs: await vaultFs(requireFolder) }];
+  const s = await macFolder.status();
+  const ok = (s.projects ?? []).filter((p) => p.folder && p.access);
+  if (!ok.length) throw Object.assign(new Error('No project folder linked.'), { code: s.projects?.length ? 'needs-permission' : undefined });
+  return ok.map((p) => ({ project: p.id, name: p.folder!, fs: macVaultFs(p.access!, p.id) }));
 }
 
 /** Texts up to this size (prompts, short notes) also get the slower second detector in the workspace. */
@@ -214,16 +243,25 @@ let scanning: Promise<object> | null = null;
 async function vaultScan(settings: Settings) {
   if (scanning) return scanning;
   scanning = (async () => {
-    const fs = await vaultFs(true);
+    const folders = await vaultFolders(true);
     const ner = settings.enableNer ? await getClassifier(settings.nerModel, modelStatus).catch(() => undefined) : undefined;
     // Vault documents are prepared ahead of time, so the slower next-generation model costs the user nothing.
     const spanNer = settings.nextGen !== 'off' ? await getGliner(modelStatus).catch(() => undefined) : undefined;
-    const res = await scanVault(fs, { settings, ner, spanNer, extract }, (p) =>
-      chrome.runtime.sendMessage({ type: 'limenn:vault:progress', progress: p }).catch(() => {}),
-    );
-    // Mirror every prepared result into IndexedDB (readCache does it on read), so sending works without folder access.
-    for (const id of res.unchanged) await fs.readCache(`${id}.json`).catch(() => null);
-    return { docs: Object.values(res.index.docs), prepared: res.prepared.length, removed: res.removed.length };
+    const docs: IndexEntry[] = [];
+    let prepared = 0;
+    let removed = 0;
+    // One project after the other: the models are shared, and documents are prepared one at a time anyway.
+    for (const { project, name, fs } of folders) {
+      const res = await scanVault(fs, { settings, ner, spanNer, extract }, (p) =>
+        chrome.runtime.sendMessage({ type: 'limenn:vault:progress', progress: name ? { ...p, path: `${name}/${p.path}` } : p }).catch(() => {}),
+      );
+      // Mirror every prepared result into IndexedDB (readCache does it on read), so sending works without folder access.
+      if (!IS_MAC_APP) for (const id of res.unchanged) await fs.readCache(`${id}.json`).catch(() => null);
+      docs.push(...Object.values(res.index.docs).map((d) => (project ? { ...d, id: `${project}:${d.id}`, projectName: name } : d)));
+      prepared += res.prepared.length;
+      removed += res.removed.length;
+    }
+    return { docs, prepared, removed };
   })().finally(() => (scanning = null));
   return scanning;
 }
@@ -248,14 +286,16 @@ type VaultMsg =
 
 async function vaultMessage(msg: VaultMsg): Promise<object> {
   if (msg.type === 'vault-scan') return vaultScan(msg.settings);
-  const fs = await vaultFs();
-  const doc = await loadDoc(fs, msg.id);
+  const ref = splitDocId(msg.id);
+  const fs = await vaultFs(false, ref.project);
+  const doc = await loadDoc(fs, ref.id);
   if (!doc) throw new Error('Document not found');
-  if (msg.type === 'vault-doc') return { doc };
+  // The pages know the document by its project-qualified id.
+  if (msg.type === 'vault-doc') return { doc: { ...doc, id: msg.id } };
   doc.review = msg.review;
   await saveDoc(fs, doc, await loadIndex(fs));
   await writePreparedCopy(fs, doc);
-  return { doc };
+  return { doc: { ...doc, id: msg.id } };
 }
 
 const modelStatus = (s: unknown) => chrome.runtime.sendMessage({ type: 'limenn:model', status: s }).catch(() => {});

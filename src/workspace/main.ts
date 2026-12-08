@@ -17,7 +17,7 @@ import { RISK_LABEL, riskContext } from '../pii/guard';
 import { attachProtect } from '../shared/protect-popover';
 import { openSettingsAt } from '../shared/contact';
 import { ICON } from '../shared/icons';
-import { type ANode, renderTree } from '../shared/answer-format';
+import { type ANode, renderTree, textHtml, treeHtml } from '../shared/answer-format';
 import { bindModeSwitch, type Mode, modeSwitchHtml, sendLabel } from '../shared/mode';
 import { restoreProblem, saveB64 } from '../content/outputs';
 import { nameNeighbours } from '../pii/filters';
@@ -92,6 +92,7 @@ $('logo').innerHTML = logoSvg(14, 'ws-logo');
 // Same icons as the limenn bar (src/shared/icons.ts).
 $('attach').innerHTML = ICON.clip;
 $('vault').innerHTML = ICON.vault;
+if (IS_MAC_APP) $('vault').title = 'Prepared documents from your projects';
 $('send').insertAdjacentHTML('beforeend', ICON.send);
 $<HTMLInputElement>('files').accept = `${SUPPORTED_EXT.join(',')},application/pdf,text/*,image/*`;
 
@@ -231,15 +232,15 @@ async function render() {
 function renderChips() {
   $('chips').hidden = !files.length && !picked.length;
   $('chips').innerHTML =
-    picked.map((d) => `<span class="chip">vault · ${esc(d.name)}<button data-unpick="${esc(d.id)}" aria-label="Remove" title="Remove this document from the message">×</button></span>`).join('') +
+    picked.map((d) => `<span class="chip">${IS_MAC_APP ? 'project' : 'vault'} · ${esc(d.name)}<button data-unpick="${esc(d.id)}" aria-label="Remove" title="Remove this document from the message">×</button></span>`).join('') +
     files.map((f, i) => `<span class="chip">${esc(f.name)}<button data-file="${i}" aria-label="Remove" title="Remove this file">×</button></span>`).join('');
 }
 
 function renderVaultPick() {
   const ready = docVault.docs.filter((d) => d.status === 'ready');
   $('vault-pick').innerHTML = ready.length
-    ? ready.map((d) => `<button data-pick="${esc(d.id)}" title="Attach this prepared document (cleaned instantly)" class="${picked.some((p) => p.id === d.id) ? 'on' : ''}"><span>${esc(d.name)}</span><small>${d.entityCount} protected</small></button>`).join('')
-    : `<div class="empty">${docVault.folder ? 'No prepared documents yet. Progress is shown in the side panel.' : 'No vault folder linked. Link one in the side panel.'}</div>`;
+    ? ready.map((d) => `<button data-pick="${esc(d.id)}" title="Attach this prepared document (cleaned instantly)" class="${picked.some((p) => p.id === d.id) ? 'on' : ''}"><span>${esc(d.name)}</span><small>${d.projectName ? `${esc(d.projectName)} · ` : ''}${d.entityCount} protected</small></button>`).join('')
+    : `<div class="empty">${docVault.folder ? 'No prepared documents yet. Progress is shown in the side panel.' : IS_MAC_APP ? 'No project yet. Add one under Projects in the side panel.' : 'No vault folder linked. Link one in the side panel.'}</div>`;
 }
 
 // ---------- sending ----------
@@ -751,8 +752,26 @@ $('thread').addEventListener('click', async (e) => {
   if (copyId) {
     const turn = thread.turns.find((t) => t.id === copyId);
     if (!turn) return;
-    const text = el.dataset.copy ? await restoredText(turn) : (turn.raw ?? turn.answer ?? '');
-    await navigator.clipboard.writeText(text);
+    // Formatted and plain text together, so a paste into Word or Outlook keeps headings, lists and tables. The
+    // clipboard item is created right in the click (Safari/WebKit needs that); its contents are filled in after.
+    const real = !!el.dataset.copy;
+    const text = real ? restoredText(turn) : Promise.resolve(turn.raw ?? turn.answer ?? '');
+    const html = (async () => {
+      if (!turn.blocks?.length) return textHtml(await text);
+      if (!real) return treeHtml(turn.blocks);
+      const vault = await loadVault();
+      return treeHtml(turn.blocks, (s) => s.replace(new RegExp(PLACEHOLDER_RE.source, 'g'), (m, id) => vault.lookup(placeholderId(id))?.value ?? m));
+    })();
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': html.then((h) => new Blob([h], { type: 'text/html' })),
+          'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })),
+        }),
+      ]);
+    } catch {
+      await navigator.clipboard.writeText(await text);
+    }
     const label = el.textContent;
     el.textContent = 'copied ✓';
     setTimeout(() => (el.textContent = label), 1600);

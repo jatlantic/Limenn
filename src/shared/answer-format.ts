@@ -62,3 +62,37 @@ export function renderTree(nodes: ANode[], parent: Node, text: (s: string, into:
 
 /** All leaf text in order (to compare trees cheaply). */
 export const treeText = (nodes: ANode[]): string => nodes.map((n) => (typeof n === 'string' ? n : treeText(n.c))).join('');
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** Inline styles: Word, Outlook and PowerPoint ignore style sheets on paste, but keep these. */
+const STYLE: Partial<Record<Tag, string>> = {
+  table: ' border="1" cellpadding="4" style="border-collapse:collapse"',
+  th: ' style="text-align:left"',
+  pre: ' style="font-family:Menlo,Consolas,monospace"',
+  code: ' style="font-family:Menlo,Consolas,monospace"',
+};
+
+/**
+ * A captured tree as an HTML fragment for the clipboard, so a paste into Word, Outlook or PowerPoint keeps headings,
+ * lists, tables and bold (requirement 3.3). Only known tags are written and every leaf is escaped.
+ * `leaf` turns stored text into the text to paste (e.g. placeholders → real values).
+ */
+export function treeHtml(nodes: ANode[], leaf: (s: string) => string = (s) => s): string {
+  let out = '';
+  for (const n of nodes) {
+    if (typeof n === 'string') out += esc(leaf(n));
+    else if (!n || !Array.isArray(n.c)) continue;
+    else if (!TAGS.has(n.t)) out += treeHtml(n.c, leaf);
+    else if (n.t === 'br' || n.t === 'hr') out += `<${n.t}>`;
+    else out += `<${n.t}${STYLE[n.t] ?? ''}>${treeHtml(n.c, leaf)}</${n.t}>`;
+  }
+  return out;
+}
+
+/** Plain text as HTML paragraphs (answers without a captured structure). */
+export const textHtml = (text: string) =>
+  text
+    .split(/\n{2,}/)
+    .filter((p) => p.trim())
+    .map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`)
+    .join('');
