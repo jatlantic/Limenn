@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { DIST, ES_TARGET } from './scripts/target.mjs';
@@ -7,6 +8,7 @@ import { DIST, ES_TARGET } from './scripts/target.mjs';
 
 export default defineConfig({
   base: './',
+  plugins: [react()],
   build: {
     outDir: DIST,
     emptyOutDir: true,

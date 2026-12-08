@@ -1,0 +1,111 @@
+{
+  "name": "limenn",
+  "like": "neutral",
+  "mode": "light-only",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#1a3cff",
+      "source": "dial"
+    },
+    {
+      "thing": "--color-text-primary",
+      "value": "#071152",
+      "source": "token"
+    },
+    {
+      "thing": "--color-text-secondary",
+      "value": "#5b6bb5",
+      "source": "token"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#ffffff",
+      "source": "token"
+    },
+    {
+      "thing": "corners",
+      "value": "square",
+      "source": "dial"
+    },
+    {
+      "thing": "--color-border",
+      "value": "rgba(26,60,255,0.18)",
+      "source": "token"
+    },
+    {
+      "thing": "font",
+      "value": "Inter Tight",
+      "source": "dial",
+      "on": "body"
+    },
+    {
+      "thing": "text-transform",
+      "value": "lowercase",
+      "source": "property",
+      "on": "button"
+    },
+    {
+      "thing": "font-family",
+      "value": "\"JetBrains Mono\", ui-monospace, monospace",
+      "source": "property",
+      "on": "button"
+    },
+    {
+      "thing": "background-color",
+      "value": "#ffffff",
+      "source": "property",
+      "on": "app-shell"
+    },
+    {
+      "thing": "background-color",
+      "value": "#ffffff",
+      "source": "property",
+      "on": "layout-content"
+    },
+    {
+      "thing": "background-color",
+      "value": "#ffffff",
+      "source": "property",
+      "on": "button",
+      "when": "variant:secondary",
+      "mode": "light"
+    },
+    {
+      "thing": "border",
+      "value": "1px solid #1a3cff",
+      "source": "property",
+      "on": "button",
+      "when": "variant:secondary"
+    },
+    {
+      "thing": "color",
+      "value": "#1a3cff",
+      "source": "property",
+      "on": "button",
+      "when": "variant:secondary",
+      "mode": "light"
+    },
+    {
+      "thing": "background-color",
+      "value": "#eef2ff",
+      "source": "property",
+      "on": "button",
+      "when": "variant:secondary",
+      "state": "pressed",
+      "mode": "light"
+    },
+    {
+      "thing": "neutral",
+      "value": "#5b6bb5",
+      "source": "dial"
+    },
+    {
+      "thing": "info",
+      "value": "#1a3cff",
+      "source": "dial"
+    }
+  ],
+  "lifted": [],
+  "palette": "e68aff1ff0f26a72d79ba12ca318342c8f9c460fb162c128ba17fe44a65b58c4"
+}

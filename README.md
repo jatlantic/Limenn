@@ -111,6 +111,20 @@ Change the mode at any time with the switch in the bar, the side panel or the wo
 - **No servers, accounts, analytics or telemetry.** limenn makes no network requests of its own. The AI receives only the cleaned text, through your own account.
 - **The details:** [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md). The short version: detection is very good but not perfect, so check *what ChatGPT saw* before sending anything highly sensitive.
 
+## Design system
+
+One source for the look of every limenn surface (extension, Mac app pages, native Mac screens):
+
+| What | Where |
+|---|---|
+| Brand values (colours, fonts, corners) | `design/tokens.json` (W3C design-token format), the only place to change them |
+| Generator | `npm run tokens` writes `src/shared/tokens.css` and the Mac app's `Brand.swift`; `npm run tokens -- --astryx` also updates the Astryx theme (slow) |
+| Components for new pages | [Astryx](https://github.com/meta/astryx) (React 19, pinned exactly) with the limenn theme in `themes/limenn` (app copy in `src/themes/limenn`). Change the theme with `npx astryx experimental theme editor …`, never by hand |
+| Classic pages and the chat-site bar | `src/shared/brand.css` (imports `tokens.css` and `fonts.css`) and `controls.css`, plain TypeScript |
+| Fonts | `public/fonts` (Inter Tight, JetBrains Mono), bundled; nothing loads from the network |
+
+Status: the settings page is built on Astryx; the other pages still use `brand.css`. Rules for agents are in `CLAUDE.md`.
+
 ## Feedback
 
 In the app: **Settings → Feedback** (or *feedback* at the bottom of the workspace). It opens a pre-filled e-mail or GitHub issue, and you send it yourself, since limenn never sends anything on its own. Or write directly to [julius@limenn.io](mailto:julius@limenn.io) or [open an issue](../../issues/new). Please describe personal data instead of pasting it.

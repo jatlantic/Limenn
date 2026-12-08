@@ -169,6 +169,7 @@ function install(launch: MacLaunch, handler: Handler) {
     sidePanel: {
       setPanelBehavior: async () => {},
       open: () => call('ui.show', { page: 'review' }),
+      close: () => call('ui.hide', { page: 'review' }),
     },
     alarms,
   };

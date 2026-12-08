@@ -19,17 +19,27 @@
     "typecheck": "tsc --noEmit -p .",
     "fixtures": "node scripts/make-fixture.mjs",
     "e2e": "node scripts/e2e.mjs",
-    "sign:firefox": "node scripts/sign-firefox.mjs"
+    "sign:firefox": "node scripts/sign-firefox.mjs",
+    "tokens": "node scripts/build-tokens.mjs"
   },
   "dependencies": {
+    "@astryxdesign/core": "0.7.17",
+    "@astryxdesign/theme-neutral": "0.7.17",
     "@huggingface/transformers": "^4.3.1",
+    "@stylexjs/stylex": "0.19.2",
     "jszip": "^3.10.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.4.299",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "0.7.17",
     "@types/chrome": "^0.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.0.0",
     "happy-dom": "^21.0.4",

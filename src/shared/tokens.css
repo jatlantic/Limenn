@@ -1,0 +1,28 @@
+/* Generated from design/tokens.json by `npm run tokens`. Do not edit by hand. */
+:root {
+  --bg: #f6f8ff;
+  --card: #ffffff;
+  --ink: #071152;
+  --ink-2: #0b1a7a;
+  --muted: #5b6bb5;
+  --faint: #8fa4ff;
+  --line: rgba(26, 60, 255, 0.18);
+  --line-strong: rgba(26, 60, 255, 0.4);
+  --accent: #1a3cff;
+  --accent-deep: #0b1a7a;
+  --accent-soft: #eef2ff;
+  --amber: #b45309;
+  --amber-bg: #fff7ed;
+  --red: #e5203a;
+  --red-bg: #fff1f3;
+  --regex: #1a3cff;
+  --ner: #7b5cff;
+  --jev: #0b1a7a;
+  --manual: #ea580c;
+  --sans: 'Inter Tight', system-ui, -apple-system, 'Helvetica Neue', Arial, 'sans-serif';
+  --display: 'Inter Tight', system-ui, 'sans-serif';
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --radius: 0px;
+  --radius-lg: 0px;
+  --grad: none;
+}

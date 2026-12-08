@@ -480,7 +480,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ open: openPanels.has(msg.windowId) });
       return false;
     case 'limenn:panel:close':
-      openPanels.get(msg.windowId)?.postMessage({ type: 'close' });
+      // The Mac app's panel is a native inspector without a port: close it natively.
+      if (IS_MAC_APP) (chrome.sidePanel as unknown as { close(): Promise<void> }).close().catch(console.error);
+      else openPanels.get(msg.windowId)?.postMessage({ type: 'close' });
       return false;
 
     case 'limenn:show-job':

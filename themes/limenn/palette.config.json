@@ -1,0 +1,52 @@
+{
+  "recipe": "astryx-oklch-v2",
+  "modeStrategy": "light-and-dark",
+  "families": [
+    {
+      "id": "accent",
+      "name": "Accent",
+      "seed": "#1a3cff",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 40,
+          "color": "#1a3cff",
+          "policy": "exact"
+        }
+      ]
+    },
+    {
+      "id": "neutral",
+      "name": "Neutral",
+      "seed": "#5b6bb5",
+      "kind": "neutral",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 50,
+          "color": "#5b6bb5",
+          "policy": "exact"
+        },
+        {
+          "mode": "dark",
+          "stop": 50,
+          "color": "#5b6bb5",
+          "policy": "exact"
+        }
+      ]
+    },
+    {
+      "id": "info",
+      "name": "Info",
+      "seed": "#1a3cff",
+      "anchors": [
+        {
+          "mode": "light",
+          "stop": 40,
+          "color": "#1a3cff",
+          "policy": "exact"
+        }
+      ]
+    }
+  ]
+}
