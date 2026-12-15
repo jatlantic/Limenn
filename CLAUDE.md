@@ -20,6 +20,12 @@
 
 ## Design system
 
+- **On/off settings are switches** (Astryx `Switch`), saved at once; checkboxes only select items.
+- **Icons only on items, never on headings.** Sections that sit side by side use the same component and spacing.
+- **At most five text styles on a page:** title, section title, mono eyebrow, body, supporting text. No ad-hoc sizes.
+- **Bulk controls sit next to what they control** (e.g. the "all" switch above the column of switches).
+- **Warnings: one short sentence and a count, never a long list.** Say what happens ("sent unchanged").
+- **Every set of switches has a default** to go back to in one click.
 - Brand values live only in `design/tokens.json`; run `npm run tokens` after changing it (add `-- --astryx` to update the Astryx theme). Never hard-code a brand colour or font elsewhere.
 - New or rebuilt pages use React + Astryx with the limenn theme (`src/themes/limenn`); keep the chat-site bar in plain TypeScript (it runs inside other sites).
 - Astryx and React are pinned to exact versions; after a bump run `npx astryx upgrade --from <old> --apply`.

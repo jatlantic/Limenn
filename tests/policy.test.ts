@@ -9,7 +9,7 @@ import { redact } from '../src/pii/pipeline';
 import { DEFAULT_SETTINGS, type EntityType } from '../src/pii/types';
 import { Vault } from '../src/pii/vault';
 import { SETTINGS_KEY } from '../src/shared/messages';
-import { ALL_TYPES, effectiveDisabled, jurisdictionGaps, jurisdictionTypes, keepTypes, parseAccount, parsePolicy, POLICY_KEY, TYPE_INFO } from '../src/shared/policy';
+import { ALL_TYPES, coveredTypes, effectiveDisabled, GAPS, LAW_BASIS, LAWS, lawsFor, NOT_COVERED, keepTypes, parseAccount, parsePolicy, POLICY_KEY, TYPE_INFO } from '../src/shared/policy';
 import { ENTITY_TYPES } from '../src/pii/custom';
 
 const settings = { ...DEFAULT_SETTINGS, enableNer: false, enableJev: false };
@@ -94,10 +94,10 @@ describe('organisation policy', () => {
     expect((data[SETTINGS_KEY] as { disabledTypes: string[] }).disabledTypes).toEqual(['DATE']);
   });
 
-  it('jurisdictions name types and list their gaps', () => {
-    expect(jurisdictionTypes('gdpr')).toContain('HEALTH');
-    expect(jurisdictionGaps('gdpr')).not.toContain('Vehicle number plates');
-    expect(jurisdictionGaps('popia').length).toBeGreaterThan(0);
+  it('accepts the three laws only', () => {
+    expect(LAWS).toEqual(['gdpr', 'popia', 'fadp']);
+    expect(parsePolicy({ jurisdiction: 'fadp' })).toEqual({ jurisdiction: 'fadp' });
+    expect(parsePolicy({ jurisdiction: 'ccpa' })).toBeNull();
   });
 });
 
@@ -108,11 +108,49 @@ describe('settings groups and law markers', () => {
     expect([...listed].sort()).toEqual([...ALL_TYPES].sort());
     expect(new Set(listed).size).toBe(listed.length);
   });
-  it('marks which laws require a type', async () => {
-    const { lawsFor } = await import('../src/shared/policy');
-    expect(lawsFor('PERSON')).toEqual(['fadp', 'gdpr', 'popia']);
-    expect(lawsFor('MARITAL_STATUS')).toEqual(['popia']);
-    expect(lawsFor('VEHICLE_PLATE')).toEqual(['fadp', 'gdpr', 'popia']);
-    expect(lawsFor('ORG')).toEqual([]);
+  // What the official texts say (docs/legal-basis.md). A change here needs the article that supports it.
+  it('treats everything about a person as personal data under all three laws', () => {
+    for (const t of ALL_TYPES.filter((x) => x !== 'ORG')) expect(lawsFor(t), t).toEqual(['gdpr', 'popia', 'fadp']);
+  });
+  it('covers companies only under POPIA, and says why not elsewhere', () => {
+    expect(lawsFor('ORG')).toEqual(['popia']);
+    expect(NOT_COVERED.ORG?.gdpr).toContain('Recital 14');
+    expect(NOT_COVERED.ORG?.fadp).toContain('Art. 2(1)');
+    expect(coveredTypes()).not.toContain('ORG');
+    expect(coveredTypes('fadp')).not.toContain('ORG');
+    expect(coveredTypes('popia')).toContain('ORG');
+  });
+  it('marks the stricter categories', () => {
+    const strict = (l: (typeof LAWS)[number]) => ALL_TYPES.filter((t) => LAW_BASIS[t][l] && LAW_BASIS[t][l]!.level !== 'personal');
+    for (const l of LAWS) expect(strict(l)).toEqual(['CASE_REF', 'HEALTH']);
+    expect(LAW_BASIS.HEALTH.gdpr?.level).toBe('strict');
+    expect(LAW_BASIS.CASE_REF.gdpr?.level).toBe('partly'); // civil cases have no stricter rules
+  });
+  it('gives every mark an article of its own law', () => {
+    const cite = { gdpr: /GDPR (Art\.|Recital) ?\d+/, popia: /POPIA s\. \d+/, fadp: /FADP Art\. \d+/ };
+    for (const t of ALL_TYPES) for (const l of LAWS) if (LAW_BASIS[t][l]) expect(LAW_BASIS[t][l]!.why, `${t} ${l}`).toMatch(cite[l]);
+  });
+  it('lists what is not found yet', () => {
+    expect(GAPS.find((g) => g.label === 'Social assistance')?.laws).toEqual(['fadp']);
+    expect(GAPS.filter((g) => g.strict && g.laws.length === 3)).toHaveLength(8);
+  });
+});
+
+describe('settings feedback 14.12.2026', () => {
+  it('warns with a count and a few names, never the whole list', async () => {
+    const { offWarning } = await import('../src/shared/policy');
+    expect(offWarning([], String)).toBeNull();
+    const w = offWarning(['PERSON', 'EMAIL', 'PHONE', 'IBAN', 'DATE'], String)!;
+    expect(w.title).toBe('5 kinds are sent unchanged');
+    expect(w.description).toBe('PERSON, EMAIL, PHONE and 2 more: switched off, so the assistant sees them.');
+    expect(offWarning(['PERSON'], String)!.title).toBe('1 kind is sent unchanged');
+    expect(offWarning(ALL_TYPES.filter((t) => t !== 'ORG'), String)!.title).toBe('Protection is off');
+  });
+  it('has a default to go back to', async () => {
+    const { DEFAULT_DISABLED, sameTypes, LAW_FLAG } = await import('../src/shared/policy');
+    expect(DEFAULT_DISABLED).toEqual([]);
+    expect(sameTypes(['EMAIL', 'DATE'], ['DATE', 'EMAIL'])).toBe(true);
+    expect(sameTypes(['EMAIL'], [])).toBe(false);
+    expect(Object.keys(LAW_FLAG)).toEqual(LAWS);
   });
 });

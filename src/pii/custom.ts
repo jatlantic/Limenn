@@ -163,3 +163,71 @@ export function parseRules(json: unknown): ProtectedRule[] {
 }
 
 export const ENTITY_TYPES = TYPES;
+
+// ---------- CSV import ----------
+// One rule per row. `value` is the word, phrase or pattern (a pattern has # or *); `type` is what it is replaced as
+// (empty: guessed from the value). The sample file the settings offer has exactly these columns.
+
+export const CSV_COLUMNS = ['value', 'type'] as const;
+
+/** The sample file: the header and one row per kind of entry, so people see what goes where. */
+export function sampleCsv(): string {
+  const rows = [
+    [...CSV_COLUMNS],
+    ['Projekt Falke', 'ORG'],
+    ['Thandi Nkosi', 'PERSON'],
+    ['EMP-#####', 'ID_NUMBER'],
+    ['*@acme.co.za', 'EMAIL'],
+  ];
+  return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
+const csvCell = (s: string) => (/[",;\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+
+/** RFC 4180 rows in one pass (quoted cells may hold the separator, quotes and line breaks). */
+export function parseCsvRows(text: string, sep: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') (cell += '"'), i++;
+      else quoted = false;
+    } else if (c === '"' && !cell) quoted = true;
+    else if (c === sep) row.push(cell), (cell = '');
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += c;
+  }
+  if (cell || row.length) row.push(cell), rows.push(row);
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+
+/**
+ * Rules from a CSV file (Excel's ";" or ","), validated like any other import. Undefined when the header has no
+ * `value` column, so the settings can say which columns are expected.
+ */
+export function parseRulesCsv(text: string): ProtectedRule[] | undefined {
+  const body = text.replace(/^﻿/, '');
+  const first = body.slice(0, body.search(/\r?\n|$/));
+  const sep = (first.match(/;/g) ?? []).length > (first.match(/,/g) ?? []).length ? ';' : ',';
+  const [head, ...rows] = parseCsvRows(body, sep);
+  const cols = (head ?? []).map((h) => h.trim().toLowerCase());
+  const v = cols.indexOf('value');
+  if (v < 0) return undefined;
+  const t = cols.indexOf('type');
+  return parseRules(
+    rows.map((r) => {
+      const value = normalizeValue(r[v] ?? '');
+      const type = (t >= 0 ? (r[t] ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_') : '') || undefined;
+      return { kind: looksLikeShape(value) ? 'shape' : 'words', value, type };
+    }),
+  );
+}

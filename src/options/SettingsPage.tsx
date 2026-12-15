@@ -8,17 +8,21 @@ import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Grid } from '@astryxdesign/core/Grid';
+import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, Layout, LayoutContent, StackItem, VStack } from '@astryxdesign/core/Layout';
 import { Link } from '@astryxdesign/core/Link';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
+import { Switch } from '@astryxdesign/core/Switch';
+import { pixel, Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 
-import { customEntities, ENTITY_TYPES, guessType, looksLikeShape, makeRule, normalizeValue, parseRules, type ProtectedRule, sameRule, validateShape } from '../pii/custom';
+import { CSV_COLUMNS, customEntities, ENTITY_TYPES, guessType, looksLikeShape, makeRule, normalizeValue, parseRules, parseRulesCsv, type ProtectedRule, sameRule, sampleCsv, validateShape } from '../pii/custom';
 import { mergeEntities } from '../pii/merge';
 import { detectRegex } from '../pii/regex';
 import type { EntityType, Settings } from '../pii/types';
@@ -31,17 +35,22 @@ import {
   ACCOUNT_KEY,
   ALL_TYPES,
   type AccountSummary,
+  coveredTypes,
+  DEFAULT_DISABLED,
   effectiveDisabled,
-  JURISDICTIONS,
   type JurisdictionId,
-  jurisdictionGaps,
-  jurisdictionTypes,
+  GAPS,
+  LAW_BASIS,
+  LAW_FLAG,
+  LAW_SHORT,
+  LAWS,
+  NOT_COVERED,
+  offWarning,
+  sameTypes,
   type OrgPolicy,
   parseAccount,
   parsePolicy,
   POLICY_KEY,
-  LAW_SHORT,
-  lawsFor,
   TYPE_GROUPS,
   TYPE_INFO,
   typeExample,
@@ -62,19 +71,26 @@ const MONEY = [
 const WARN_TYPES = new Set<EntityType>(['PERSON', 'ADDRESS', 'EMAIL', 'PHONE', 'IBAN', 'CREDIT_CARD', 'NATIONAL_ID', 'ID_NUMBER', 'CASE_REF', 'HEALTH']);
 const REPO = 'https://github.com/jatlantic/Limenn';
 
-/** Section frame from the settings template: title and help on the left, controls on the right. */
+/** Section frame: title with a short line of help above the controls (full width, so the page stays short). */
 function SettingsSection({ id, title, help, children }: { id?: string; title: string; help: string; children: ReactNode }) {
   return (
     <section id={id}>
-      <Grid columns={{ minWidth: 280, max: 2 }} gap={8}>
-        <VStack gap={1}>
+      <VStack gap={3}>
+        <VStack gap={0}>
           <Heading level={3} accessibilityLevel={2}>{title}</Heading>
           <Text type="supporting" color="secondary">{help}</Text>
         </VStack>
-        <VStack gap={4}>{children}</VStack>
-      </Grid>
+        <VStack gap={3}>{children}</VStack>
+      </VStack>
     </section>
   );
+}
+
+/** Save a file the page made (export, sample) with a download link: the browser's own download, nothing uploaded. */
+function download(name: string, text: string, type: string) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function useProtected() {
@@ -112,22 +128,23 @@ function ProtectedSection() {
     setNote(null);
   };
 
-  const exportList = () => {
-    const blob = new Blob([JSON.stringify({ limenn: 'protected-list', version: 1, rules }, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `limenn-protected-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  const exportList = () =>
+    download(`limenn-protected-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ limenn: 'protected-list', version: 1, rules }, null, 2), 'application/json');
 
   const importList = async (f: File | undefined) => {
     if (!f) return;
+    const text = await f.text();
     let incoming: ProtectedRule[] = [];
-    try {
-      incoming = parseRules(JSON.parse(await f.text()));
-    } catch {
-      incoming = [];
+    if (/\.json$/i.test(f.name)) {
+      try {
+        incoming = parseRules(JSON.parse(text));
+      } catch {
+        incoming = [];
+      }
+    } else {
+      const csv = parseRulesCsv(text);
+      if (!csv) return setNote({ text: `That CSV has no “value” column. Use the sample file: columns ${CSV_COLUMNS.join(', ')}.`, bad: true });
+      incoming = csv;
     }
     if (!incoming.length) return setNote({ text: 'That file has no protected words or patterns limenn can read.', bad: true });
     const current = await loadProtected();
@@ -213,10 +230,11 @@ function ProtectedSection() {
       <HStack gap={2} vAlign="center" wrap="wrap">
         <Button label="export list" variant="secondary" size="sm" onClick={exportList} />
         <Button label="import list" variant="secondary" size="sm" onClick={() => file.current?.click()} />
+        <Button label="download sample CSV" variant="ghost" size="sm" onClick={() => download('limenn-protected-sample.csv', sampleCsv(), 'text/csv')} />
         <input
           ref={file}
           type="file"
-          accept="application/json,.json"
+          accept=".csv,text/csv,application/json,.json"
           hidden
           onChange={(e) => {
             void importList(e.target.files?.[0]);
@@ -225,6 +243,9 @@ function ProtectedSection() {
         />
         <Text type="supporting" color="secondary">The file contains your protected terms: keep it private.</Text>
       </HStack>
+      <Text type="supporting" color="secondary">
+        Import a CSV with two columns: “value” (word, phrase or pattern) and “type” (what it is replaced as, e.g. PERSON, ORG, ID_NUMBER, EMAIL; empty = guessed). Or a list exported here (.json).
+      </Text>
     </SettingsSection>
   );
 }
@@ -243,56 +264,96 @@ function useOrg() {
   return org;
 }
 
-/** One switch per data type; a jurisdiction marks the types its law names and lists what limenn can't filter yet. */
-function TypeSwitches({ disabled, onChange, locked, jurisdiction }: { disabled: EntityType[]; onChange: (d: EntityType[]) => void; locked?: boolean; jurisdiction?: JurisdictionId }) {
-  const required = new Set(jurisdiction ? jurisdictionTypes(jurisdiction) : []);
-  const off = new Set(disabled);
-  const gaps = jurisdiction ? jurisdictionGaps(jurisdiction) : [];
+type MatrixRow = { id: string; group?: string; type?: EntityType };
+
+const LEVEL = { personal: '', strict: 'strict', partly: 'partly' };
+const gapText = (strict: boolean) => GAPS.filter((g) => g.strict === strict).map((g) => (g.laws.length === LAWS.length ? g.label : `${g.label} (${g.laws.map((l) => LAW_SHORT[l]).join(', ')})`)).join(' · ');
+
+/** How one law treats a type; the article it rests on shows on hover or focus. */
+function LawCell({ type, law }: { type: EntityType; law: JurisdictionId }) {
+  const b = LAW_BASIS[type][law];
+  if (!b)
+    return (
+      <Tooltip content={NOT_COVERED[type]?.[law] ?? 'Not covered by this law.'} focusTrigger="always" hasHoverIndication={false}>
+        <Text type="supporting" color="secondary">no</Text>
+      </Tooltip>
+    );
   return (
-    <VStack gap={2}>
-      <HStack gap={2} wrap="wrap">
-        <Button label="all on" variant="ghost" size="sm" isDisabled={locked} onClick={() => onChange([])} />
-        <Button label="all off" variant="ghost" size="sm" isDisabled={locked} onClick={() => onChange([...ALL_TYPES])} />
-      </HStack>
-      <Text type="supporting" color="secondary">Markers show which laws require a type to be protected.</Text>
-      {TYPE_GROUPS.map((g) => (
-        <VStack key={g.label} gap={2}>
-          <Text weight="semibold">{g.label}</Text>
-          <Grid columns={{ minWidth: 220, max: 2 }} gap={3}>
-            {g.types.map((type) => {
-              const t = INFO[type];
-              const laws = lawsFor(type);
-              return (
-                <VStack key={type} gap={1}>
-                  <CheckboxInput
-                    label={t.label}
-                    description={`e.g. ${typeExample(type, jurisdiction)}`}
-                    value={!off.has(type)}
-                    isDisabled={locked}
-                    onChange={(on) => onChange(on ? disabled.filter((x) => x !== type) : [...disabled, type])}
-                  />
-                  <HStack gap={1} wrap="wrap">
-                    {laws.length ? (
-                      laws.map((l) => <Badge key={l} label={LAW_SHORT[l]} variant={l === jurisdiction ? 'info' : 'neutral'} />)
-                    ) : (
-                      <Text type="supporting" color="secondary">not required by these laws</Text>
-                    )}
-                  </HStack>
-                </VStack>
-              );
-            })}
-          </Grid>
-        </VStack>
-      ))}
-      {jurisdiction && [...required].some((t) => off.has(t)) && (
-        <Banner status="warning" title="Some types the law names are switched off" description="They reach the assistant unchanged." />
-      )}
-      {gaps.length > 0 && <Text type="supporting" color="secondary">Not filtered yet: {gaps.join(' · ')}. Add the words you need under “Always protect”.</Text>}
-    </VStack>
+    <Tooltip content={b.why} focusTrigger="always" hasHoverIndication={false}>
+      <VStack gap={0} hAlign="center">
+        <Icon icon="check" color="accent" size="sm" />
+        {LEVEL[b.level] && <Text type="code" size="xsm" color="accent">{LEVEL[b.level]}</Text>}
+      </VStack>
+    </Tooltip>
   );
 }
 
-const JURISDICTION_OPTIONS = [{ value: '', label: 'No preset' }, ...JURISDICTIONS.map((j) => ({ value: j.id, label: j.label }))];
+/** One row per data type: its switch, an example, and a column per law (GDPR, POPIA, FADP) saying how the law treats
+ *  it. Below: what is switched off although it is personal data, and what limenn can't find yet. */
+function TypeSwitches({ disabled, onChange, locked, jurisdiction, standard = DEFAULT_DISABLED }: { disabled: EntityType[]; onChange: (d: EntityType[]) => void; locked?: boolean; jurisdiction?: JurisdictionId; standard?: EntityType[] }) {
+  const off = new Set(disabled);
+  const warning = offWarning(coveredTypes(jurisdiction).filter((t) => off.has(t)), (t) => INFO[t].label);
+  const rows: MatrixRow[] = TYPE_GROUPS.flatMap((g) => [{ id: `g-${g.label}`, group: g.label }, ...g.types.map((type) => ({ id: type, type }))]);
+  const columns: TableColumn<MatrixRow>[] = [
+    {
+      key: 'on',
+      // The bulk switch sits right above the switches it sets.
+      header: <Switch label="All types" isLabelHidden size="sm" value={disabled.length === 0} isDisabled={locked} onChange={(on) => onChange(on ? [] : [...ALL_TYPES])} />,
+      width: pixel(64),
+      renderCell: (r) =>
+        r.type ? (
+          <Switch
+            label={INFO[r.type].label}
+            isLabelHidden
+            size="sm"
+            value={!off.has(r.type)}
+            isDisabled={locked}
+            onChange={(on) => onChange(on ? disabled.filter((x) => x !== r.type) : [...disabled, r.type!])}
+          />
+        ) : null,
+    },
+    {
+      key: 'type',
+      header: (
+        <HStack gap={2} vAlign="center">
+          <Text>type</Text>
+          {!locked && !sameTypes(disabled, standard) && <Button label="back to default" variant="ghost" size="sm" onClick={() => onChange([...standard])} />}
+        </HStack>
+      ),
+      renderCell: (r) =>
+        r.group ? (
+          <Text type="code" size="xsm" color="accent">{r.group.toLowerCase()}</Text>
+        ) : (
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Text>{INFO[r.type!].label}</Text>
+            <Text type="supporting" color="secondary">e.g. {typeExample(r.type!, jurisdiction)}</Text>
+          </HStack>
+        ),
+    },
+    ...LAWS.map(
+      (law): TableColumn<MatrixRow> => ({
+        key: law,
+        header: `${LAW_FLAG[law]} ${LAW_SHORT[law]}`,
+        width: pixel(104),
+        align: 'center',
+        renderCell: (r) => (r.type ? <LawCell type={r.type} law={law} /> : null),
+      }),
+    ),
+  ];
+  return (
+    <VStack gap={2}>
+      <Text type="supporting" color="secondary">✓ personal data when it is about a person. “strict”: stricter rules (“partly”: some values). Point at a mark for the article.</Text>
+      <Table data={rows} columns={columns} idKey="id" density="compact" hasHover />
+      {warning && <Banner status="warning" title={warning.title} description={warning.description} />}
+      <Text type="supporting" color="secondary">
+        Not found yet, with stricter rules: {gapText(true)}. Also named: {gapText(false)}. Add the words you need under “Protected words & patterns”.
+      </Text>
+      <Text type="supporting" color="secondary">
+        Checked against the official texts on 14 December 2026: GDPR (EU) 2016/679, POPIA (Act 4 of 2013) and FADP (SR 235.1, as of 7 July 2025). A guide, not legal advice.
+      </Text>
+    </VStack>
+  );
+}
 
 function TypesSection() {
   const showToast = useToast();
@@ -300,11 +361,6 @@ function TypesSection() {
   const [s, setS] = useState<Settings | null>(null);
   useEffect(() => void loadSettings().then(setS), [policy]);
   if (!s) return null;
-  const jur = s.jurisdiction ?? '';
-  const setJur = async (jurisdiction: JurisdictionId | '') => {
-    setS({ ...s, jurisdiction });
-    await saveSettings({ ...(await loadSettings()), jurisdiction });
-  };
   const { locked } = effectiveDisabled(s.disabledTypes, policy);
   const save = async (disabledTypes: EntityType[]) => {
     setS({ ...s, disabledTypes });
@@ -315,20 +371,11 @@ function TypesSection() {
   return (
     <SettingsSection
       title="What limenn replaces"
-      help="Each kind of personal data limenn finds. A kind switched off is sent to the assistant unchanged. Your own words under “Always protect” are replaced either way."
+      help="Each kind of personal data limenn finds. A kind switched off is sent to the assistant unchanged. Your own words under “Protected words & patterns” are replaced either way."
     >
       {locked && <Banner status="info" title={`Set by your organisation, ${account?.org ?? ''}`} description={`Managed by ${managedBy}.`} />}
       {!locked && policy?.disabledTypes && <Text type="supporting" color="secondary">Your organisation's standard is the starting point; you can change it.</Text>}
-      {!locked && (
-        <Selector
-          label="Start from a law"
-          description="Marks the kinds of data the law names and lists those limenn can't filter yet. Nothing is switched off for you."
-          options={JURISDICTION_OPTIONS}
-          value={jur}
-          onChange={(v) => void setJur((v ?? '') as JurisdictionId | '')}
-        />
-      )}
-      <TypeSwitches disabled={s.disabledTypes} onChange={save} locked={locked} jurisdiction={(locked && policy?.jurisdiction) || jur || policy?.jurisdiction} />
+      <TypeSwitches disabled={s.disabledTypes} onChange={save} locked={locked} jurisdiction={policy?.jurisdiction} standard={policy?.disabledTypes} />
     </SettingsSection>
   );
 }
@@ -369,14 +416,8 @@ function OrgSection() {
       help="As admin you set what limenn replaces for everyone, or for one person (their row overrides the standard). Locked settings can't be changed by users. Members and plan: Account in the sidebar."
     >
       <Selector label="Settings for" options={options} value={target} onChange={(v) => setTarget(v ?? '')} />
-      <Selector
-        label="Law"
-        options={JURISDICTION_OPTIONS}
-        value={draft.jurisdiction ?? ''}
-        onChange={(v) => setDraft({ ...draft, jurisdiction: (v || undefined) as JurisdictionId | undefined })}
-      />
       <TypeSwitches disabled={draft.disabledTypes ?? []} onChange={(d) => setDraft({ ...draft, disabledTypes: d })} jurisdiction={draft.jurisdiction} />
-      <CheckboxInput label="Lock: users can't change these switches" value={!!draft.locked} onChange={(locked) => setDraft({ ...draft, locked })} />
+      <Switch label="Lock: users can't change these switches" value={!!draft.locked} onChange={(locked) => setDraft({ ...draft, locked })} />
       <HStack>
         <Button label="save for the organisation" variant="primary" onClick={save} />
       </HStack>
@@ -387,66 +428,76 @@ function OrgSection() {
 function GeneralSections() {
   const showToast = useToast();
   const [s, setS] = useState<Settings | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => void loadSettings().then(setS), []);
   if (!s) return null;
-  const set =
-    <K extends keyof Settings>(k: K) =>
-    (v: Settings[K]) =>
-      setS({ ...s, [k]: v });
-  const save = async () => {
+  // Switches take effect at once, like everywhere else; typing (never-redact list, threshold) saves after a pause.
+  const save = async (next: Settings) => {
     // The type switches and the law are saved by their own section: don't overwrite them with this page's older copy.
-    const { disabledTypes: _types, jurisdiction: _law, ...own } = s;
-    await saveSettings({ ...(await loadSettings()), ...own, allowList: s.allowList.map((x) => x.trim()).filter(Boolean) });
+    const { disabledTypes: _types, jurisdiction: _law, ...own } = next;
+    await saveSettings({ ...(await loadSettings()), ...own, allowList: next.allowList.map((x) => x.trim()).filter(Boolean) });
     showToast({ body: 'Saved.', uniqueID: 'saved' });
   };
+  const set =
+    <K extends keyof Settings>(k: K) =>
+    (v: Settings[K]) => {
+      const next = { ...s, [k]: v };
+      setS(next);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => void save(next), typeof v === 'boolean' ? 0 : 600);
+    };
 
   return (
     <>
-      <SettingsSection title="Names in context" help="Runs on this computer in German, French, Italian and English. Bundled with limenn.">
-        <CheckboxInput label="Find names, organisations and places from context" value={s.enableNer} onChange={set('enableNer')} />
-        <NumberInput
-          label="Accept threshold"
-          description="Detections below this score are not replaced automatically; select them in the side panel to protect them."
-          value={s.nerThreshold}
-          onChange={set('nerThreshold')}
-          min={0}
-          max={1}
-          step={0.01}
-        />
+      <SettingsSection title="General" help="How much limenn replaces, and what it remembers. Changes are saved at once.">
+        <Grid columns={{ minWidth: 260, max: 3 }} gap={4}>
+            <TextArea label="Never redact" description="One per line." value={s.allowList.join('\n')} onChange={(v) => set('allowList')(v.split('\n'))} rows={4} />
+            <Selector
+              label="Next-generation detector"
+              description="A second compact model on this computer's processor. Catches more names, addresses, IDs and health details. Nothing is sent anywhere."
+              options={NEXT_GEN}
+              value={s.nextGen}
+              onChange={(v) => v && set('nextGen')(v as Settings['nextGen'])}
+            />
+            <Selector label="Money amounts" options={MONEY} value={s.financialPolicy} onChange={(v) => v && set('financialPolicy')(v as Settings['financialPolicy'])} />
+        </Grid>
+        <Grid columns={{ minWidth: 300, max: 2 }} gap={4}>
+            <Switch
+              label="Remember the placeholder vault after a restart"
+              description="Off: the vault lives only for this session; older answers then keep their placeholders."
+              value={s.persistMapping}
+              onChange={set('persistMapping')}
+            />
+            <Switch
+              label="Send Word, Excel and PowerPoint as cleaned copies"
+              description="The assistant gets the same file with placeholders, so layout, styles, tables and charts stay. Off: a cleaned text file. Pictures inside are sent as they are."
+              value={s.sameFormat}
+              onChange={set('sameFormat')}
+            />
+            <Switch
+              label={IS_MAC_APP ? 'Projects (beta)' : 'Document vault (beta)'}
+              description="Link a folder whose documents are prepared ahead of time. Not available in Firefox."
+              value={s.docVault}
+              onChange={set('docVault')}
+            />
+        </Grid>
       </SettingsSection>
       <Divider />
-      <SettingsSection title="General" help="How much limenn replaces, and what it remembers.">
-        <TextArea label="Never redact" description="One per line." value={s.allowList.join('\n')} onChange={(v) => set('allowList')(v.split('\n'))} rows={4} />
-        <Selector
-          label="Next-generation detector"
-          description="A second compact model on this computer's processor. Catches more names, addresses, IDs and health details. Nothing is sent anywhere."
-          options={NEXT_GEN}
-          value={s.nextGen}
-          onChange={(v) => v && set('nextGen')(v as Settings['nextGen'])}
-        />
-        <Selector label="Money amounts" options={MONEY} value={s.financialPolicy} onChange={(v) => v && set('financialPolicy')(v as Settings['financialPolicy'])} />
-        <CheckboxInput
-          label="Remember the placeholder vault after a restart"
-          description="Off: the vault lives only for this session; older answers then keep their placeholders."
-          value={s.persistMapping}
-          onChange={set('persistMapping')}
-        />
-        <CheckboxInput
-          label="Send Word, Excel and PowerPoint as cleaned copies"
-          description="The assistant gets the same file with placeholders, so layout, styles, tables and charts stay. Off: a cleaned text file. Pictures inside are sent as they are."
-          value={s.sameFormat}
-          onChange={set('sameFormat')}
-        />
-        <CheckboxInput
-          label={IS_MAC_APP ? 'Projects (beta)' : 'Document vault (beta)'}
-          description="Link a folder whose documents are prepared ahead of time. Not available in Firefox."
-          value={s.docVault}
-          onChange={set('docVault')}
-        />
-        <HStack>
-          <Button label="save settings" variant="primary" onClick={save} />
-        </HStack>
-      </SettingsSection>
+      <Grid columns={{ minWidth: 340, max: 2 }} gap={8}>
+          <SettingsSection title="Names in context" help="Runs on this computer in German, French, Italian and English. Bundled with limenn.">
+            <Switch label="Find names, organisations and places from context" value={s.enableNer} onChange={set('enableNer')} />
+            <NumberInput
+              label="Accept threshold"
+              description="Detections below this score are not replaced automatically; select them in the side panel to protect them."
+              value={s.nerThreshold}
+              onChange={set('nerThreshold')}
+              min={0}
+              max={1}
+              step={0.01}
+            />
+          </SettingsSection>
+        <FeedbackSection />
+      </Grid>
     </>
   );
 }
@@ -519,16 +570,16 @@ export default function SettingsPage() {
 
   return (
     <Layout
-      contentWidth={920}
+      contentWidth={1100}
       content={
         <LayoutContent role="main" padding={6}>
           <VStack gap={6}>
             <VStack gap={1}>
-              <Text type="supporting" color="accent">limenn · privacy shield</Text>
+              <Text type="code" size="xsm" color="accent">limenn · privacy shield</Text>
               <Heading level={1}>Settings</Heading>
-              <Text color="secondary">
+              <Text type="supporting" color="secondary">
                 {IS_MAC_APP
-                  ? 'Detection runs on this Mac: the models ship with limenn, and your documents and real values never leave it. limenn\'s server gets usage counts and, if development support is on, the cleaned text (see Account).'
+                  ? 'Detection runs on this Mac: the models ship with limenn, and your documents and real values never leave it. limenn\'s server gets your account and usage counts, never your text (see Account → Your privacy with limenn).'
                   : 'Everything runs on this computer. limenn makes no network requests: the detection models ship with it, and your text and files never leave this device.'}
               </Text>
             </VStack>
@@ -539,39 +590,28 @@ export default function SettingsPage() {
             <Divider />
             <GeneralSections />
             <Divider />
-            <FeedbackSection />
-            <Divider />
-            <SettingsSection id="license" title="License: noncommercial use only" help="PolyForm Noncommercial 1.0.0">
-              <Grid columns={{ minWidth: 200, max: 2 }} gap={4}>
-                <Card>
-                  <VStack gap={1}>
-                    <HStack><Badge label="free" variant="info" /></HStack>
-                    <Text type="supporting">Personal use, study and hobby projects, research, education, non-profits, and public institutions.</Text>
-                  </VStack>
-                </Card>
-                <Card>
-                  <VStack gap={1}>
-                    <HStack><Badge label="needs a license" variant="error" /></HStack>
-                    <Text type="supporting">Any use at or for a business: companies, law and medical practices, freelance and client work, also on a trial basis.</Text>
-                  </VStack>
-                </Card>
-              </Grid>
-              <HStack gap={3} wrap="wrap">
-                <Link href={licenseMailto()} isExternalLink>ask for a commercial license</Link>
-                <Link href={`${REPO}/blob/main/LICENSE`} isExternalLink>full license text</Link>
-              </HStack>
-            </SettingsSection>
-            <Divider />
-            <SettingsSection title="About" help={version}>
-              <Text type="supporting">limenn removes personal data from what you send to ChatGPT, Claude and Grok, on this computer, and puts it back into the answers. It reduces, but cannot guarantee to remove, all personal data. Not legal advice; not affiliated with OpenAI, Anthropic or xAI.</Text>
-              <HStack gap={3} wrap="wrap">
-                <Link href="https://limenn.io" isExternalLink>limenn.io</Link>
-                <Link href={`${REPO}/releases`} isExternalLink>releases & changes</Link>
-                <Link href={`${REPO}/blob/main/DISCLAIMER.md`} isExternalLink>disclaimer</Link>
-                <Link href={`${REPO}/blob/main/PRIVACY.md`} isExternalLink>privacy</Link>
-                <Link href={`${REPO}/blob/main/THIRD_PARTY_NOTICES.md`} isExternalLink>licenses</Link>
-              </HStack>
-            </SettingsSection>
+            <Grid columns={{ minWidth: 340, max: 2 }} gap={8}>
+              <SettingsSection id="license" title="License: noncommercial use only" help="PolyForm Noncommercial 1.0.0">
+                <Text type="supporting" color="secondary">
+                  <Badge label="free" variant="info" /> personal use, study, research, education, non-profits and public institutions.{' '}
+                  <Badge label="needs a license" variant="error" /> any use at or for a business, also on a trial basis.
+                </Text>
+                <HStack gap={3} wrap="wrap">
+                  <Link href={licenseMailto()} isExternalLink>ask for a commercial license</Link>
+                  <Link href={`${REPO}/blob/main/LICENSE`} isExternalLink>full license text</Link>
+                </HStack>
+              </SettingsSection>
+              <SettingsSection title="About" help={version}>
+                <Text type="supporting" color="secondary">limenn removes personal data from what you send to ChatGPT, Claude and Grok, on this computer, and puts it back into the answers. It reduces, but cannot guarantee to remove, all personal data. Not legal advice; not affiliated with OpenAI, Anthropic or xAI.</Text>
+                <HStack gap={3} wrap="wrap">
+                  <Link href="https://limenn.io" isExternalLink>limenn.io</Link>
+                  <Link href={`${REPO}/releases`} isExternalLink>releases & changes</Link>
+                  <Link href={`${REPO}/blob/main/DISCLAIMER.md`} isExternalLink>disclaimer</Link>
+                  <Link href={`${REPO}/blob/main/PRIVACY.md`} isExternalLink>privacy</Link>
+                  <Link href={`${REPO}/blob/main/THIRD_PARTY_NOTICES.md`} isExternalLink>licenses</Link>
+                </HStack>
+              </SettingsSection>
+            </Grid>
           </VStack>
         </LayoutContent>
       }

@@ -1,4 +1,4 @@
-// Vehicle number plates (FADP, GDPR and POPIA all name them as identifying). Three ways in:
+// Vehicle number plates (GDPR and POPIA both name them as identifying). Three ways in:
 // 1. a plate shape distinctive enough on its own (Swiss canton + digits, German "M-AB 1234", French/Dutch hyphen
 //    groups, Italian, Spanish, UK, South African province plates);
 // 2. any plate-like code right after a plate label ("Kennzeichen", "plaque", "targa", "number plate" …);

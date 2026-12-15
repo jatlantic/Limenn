@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detectRegex } from '../src/pii/regex';
 import { detectVehiclePlates } from '../src/pii/vehicle';
-import { jurisdictionGaps, jurisdictionTypes, typeExample } from '../src/shared/policy';
+import { lawsFor, typeExample } from '../src/shared/policy';
 
 const plates = (t: string) => detectVehiclePlates(t).map((e) => e.text);
 
@@ -40,17 +40,15 @@ describe('vehicle number plates', () => {
   });
 
   it('is named by every law preset, no longer a gap', () => {
-    for (const j of ['fadp', 'gdpr', 'popia'] as const) {
-      expect(jurisdictionTypes(j)).toContain('VEHICLE_PLATE');
-      expect(jurisdictionGaps(j)).not.toContain('Vehicle number plates');
+    for (const j of ['gdpr', 'popia'] as const) {
+      expect(lawsFor('VEHICLE_PLATE')).toContain(j);
     }
   });
 });
 
 describe('examples follow the chosen law', () => {
-  it('Swiss by default and for FADP, German for GDPR, South African for POPIA', () => {
+  it('Swiss by default, German for GDPR, South African for POPIA', () => {
     expect(typeExample('PHONE')).toBe('+41 44 123 45 67');
-    expect(typeExample('PHONE', 'fadp')).toBe('+41 44 123 45 67');
     expect(typeExample('PHONE', 'gdpr')).toMatch(/^\+49/);
     expect(typeExample('PHONE', 'popia')).toMatch(/^\+27/);
     expect(typeExample('VEHICLE_PLATE', 'popia')).toBe('CA 123-456');

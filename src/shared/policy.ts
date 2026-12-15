@@ -48,10 +48,11 @@ export const TYPE_INFO: { type: EntityType; label: string; example: string }[] =
 ];
 export const ALL_TYPES = TYPE_INFO.map((t) => t.type);
 
-export type JurisdictionId = 'fadp' | 'gdpr' | 'popia';
+export type JurisdictionId = 'gdpr' | 'popia' | 'fadp';
 
 /** Examples in the chosen law's country (GDPR: Germany as the common case); the Swiss ones above are the default. */
-const EXAMPLES: Record<Exclude<JurisdictionId, 'fadp'>, Partial<Record<EntityType, string>>> = {
+const EXAMPLES: Record<JurisdictionId, Partial<Record<EntityType, string>>> = {
+  fadp: {},
   gdpr: {
     PERSON: 'Lena Schmidt',
     ORG: 'Schmidt Steuerberatung GmbH',
@@ -90,67 +91,79 @@ const EXAMPLES: Record<Exclude<JurisdictionId, 'fadp'>, Partial<Record<EntityTyp
 
 /** The example shown for a type: from the chosen law's country, else Swiss. */
 export function typeExample(type: EntityType, jurisdiction?: JurisdictionId | ''): string {
-  const own = jurisdiction && jurisdiction !== 'fadp' ? EXAMPLES[jurisdiction][type] : undefined;
+  const own = jurisdiction ? EXAMPLES[jurisdiction]?.[type] : undefined;
   return own ?? TYPE_INFO.find((t) => t.type === type)?.example ?? '';
 }
 
-/** A category the law names, and the types that cover it today (empty: limenn doesn't detect it yet). */
-export interface Category {
-  label: string;
-  types: EntityType[];
+/**
+ * How a law treats a type, and where it says so. Checked against the official texts on 2026-12-14 (sources and
+ * reasoning: docs/legal-basis.md; change both together).
+ * - personal: personal data whenever it relates to a person (all three laws define this openly, not as a list)
+ * - strict: a category the law sets stricter rules for
+ * - partly: strict only for some values (a criminal case number, but not a civil one)
+ */
+export interface LawBasis {
+  level: 'personal' | 'strict' | 'partly';
+  why: string;
 }
 
-const IDENTIFIERS: Category[] = [
-  { label: 'Names', types: ['PERSON'] },
-  { label: 'Contact details', types: ['EMAIL', 'PHONE', 'ADDRESS', 'POSTAL_CODE'] },
-  { label: 'Places that identify someone', types: ['LOCATION'] },
-  { label: 'Identification numbers', types: ['NATIONAL_ID', 'ID_NUMBER', 'CASE_REF'] },
-  { label: 'Financial accounts', types: ['IBAN', 'CREDIT_CARD'] },
-  { label: 'Online identifiers', types: ['IP', 'URL'] },
-  { label: 'Vehicle number plates', types: ['VEHICLE_PLATE'] },
-];
+const G = 'GDPR Art. 4(1)';
+const P = 'POPIA s. 1';
+const F = 'FADP Art. 5(a)';
+const basis = (gdpr: string | LawBasis | null, popia: string | LawBasis | null, fadp: string | LawBasis | null): Record<JurisdictionId, LawBasis | null> => {
+  const b = (v: string | LawBasis | null): LawBasis | null => (typeof v === 'string' ? { level: 'personal', why: v } : v);
+  return { gdpr: b(gdpr), popia: b(popia), fadp: b(fadp) };
+};
+const ANY = `${F}: any information relating to an identified or identifiable natural person.`;
+const INDIRECT = `${F}: personal data when, with other details, it points to a person.`;
 
-/** Defaults per law. Gaps are listed, not hidden: v0.1 doesn't filter every category yet. */
-export const JURISDICTIONS: { id: JurisdictionId; label: string; categories: Category[] }[] = [
-  {
-    id: 'fadp',
-    label: 'Switzerland: FADP (revDSG)',
-    categories: [
-      ...IDENTIFIERS,
-      { label: 'Health and intimate sphere', types: ['HEALTH'] },
-      { label: 'Social security measures', types: ['NATIONAL_ID'] },
-      { label: 'Religious, political or trade-union views', types: [] },
-      { label: 'Ethnic origin, genetic and biometric data', types: [] },
-      { label: 'Criminal proceedings and sanctions', types: ['CASE_REF'] },
-    ],
+export const LAW_BASIS: Record<EntityType, Record<JurisdictionId, LawBasis | null>> = {
+  PERSON: basis(`${G} names “a name” as an identifier.`, `${P}(h): the name, with other information about the person or if the name itself reveals some.`, ANY),
+  DATE: basis(`${G}: a birth date relates to a person and helps identify them. Other dates count when tied to a person.`, `${P}(a) names “age” and “birth”. Other dates count when tied to a person.`, ANY),
+  MARITAL_STATUS: basis(`${G}: any information relating to a person, including their social identity.`, `${P}(a) names “marital status”.`, ANY),
+  OCCUPATION: basis(`${G}: any information relating to a person, including their economic or social identity.`, `${P}(b) names “employment history”.`, ANY),
+  HEALTH: basis({ level: 'strict', why: 'GDPR Art. 9(1): “data concerning health”, a special category.' }, { level: 'strict', why: 'POPIA s. 26(a): “health”, special personal information.' }, { level: 'strict', why: 'FADP Art. 5(c)(2): “data relating to health”, sensitive personal data.' }),
+  ADDRESS: basis(`${G}: relates to a person and identifies them directly or indirectly.`, `${P}(c) names “physical address”.`, ANY),
+  POSTAL_CODE: basis(`${G}: identifies indirectly, together with other details.`, `${P}(c) names “location information”.`, INDIRECT),
+  LOCATION: basis(`${G}: identifies indirectly, together with other details.`, `${P}(c) names “location information”.`, INDIRECT),
+  EMAIL: basis(`${G}: identifies a person directly or indirectly. General company addresses (info@…) don't.`, `${P}(c) names “e-mail address”.`, ANY),
+  PHONE: basis(`${G}: identifies a person directly or indirectly.`, `${P}(c) names “telephone number”.`, ANY),
+  NATIONAL_ID: basis(`${G} names “an identification number”; Art. 87 lets countries set extra rules for national ones.`, `${P}(c) names “any identifying number”.`, ANY),
+  ID_NUMBER: basis(`${G} names “an identification number”.`, `${P}(c) names “any identifying number”.`, ANY),
+  CASE_REF: basis(
+    { level: 'partly', why: `Criminal cases: GDPR Art. 10 (convictions and offences). Others: personal data, ${G}.` },
+    { level: 'partly', why: `Criminal cases: POPIA s. 26(b) (alleged offences and proceedings). Others: ${P}(c).` },
+    { level: 'partly', why: 'Administrative and criminal cases: FADP Art. 5(c)(5), sensitive personal data. Civil cases: Art. 5(a).' },
+  ),
+  VEHICLE_PLATE: basis(`${G}: identifies the keeper indirectly, through the register.`, `${P}(c): an “identifying number” or other “particular assignment to the person”.`, INDIRECT),
+  IBAN: basis(`${G}: identifies the account holder.`, `${P}(c) names “any identifying number”; s. 105 makes serious misuse of account numbers an offence.`, ANY),
+  CREDIT_CARD: basis(`${G}: identifies the card holder.`, `${P}(c) names “any identifying number”; s. 105 makes serious misuse of account numbers an offence.`, ANY),
+  FINANCIAL: basis(`${G}: a person's salary, rent or debt relates to them (economic identity). Amounts not about a person don't count.`, `${P}(b) names “financial … history”. Amounts not about a person or company don't count.`, `${F}: when the amount relates to a person.`),
+  IP: basis(`${G} names “an online identifier”; Recital 30 names IP addresses. Also EU Court of Justice, C-582/14 (Breyer).`, `${P}(c) names “online identifier”.`, `${F}: when someone can be identified through it.`),
+  URL: basis(`${G}: when the address points to a person (a profile or staff page).`, `${P}(c): an “online identifier”, when the address points to a person.`, `${F}: when the address points to a person.`),
+  ORG: basis(null, `${P}: also protects an “identifiable, existing juristic person”, so companies too.`, null),
+};
+/** Why a law doesn't cover a type. */
+export const NOT_COVERED: Partial<Record<EntityType, Partial<Record<JurisdictionId, string>>>> = {
+  ORG: {
+    gdpr: 'Not covered: GDPR Recital 14 leaves out companies, their name and contact details. A one-person business or a firm named after someone can still identify a person.',
+    fadp: 'Not covered: FADP Art. 2(1) protects natural persons only. A one-person business or a firm named after someone can still identify a person.',
   },
-  {
-    id: 'gdpr',
-    label: 'EU: GDPR, including special categories (Art. 9)',
-    categories: [
-      ...IDENTIFIERS,
-      { label: 'Health data', types: ['HEALTH'] },
-      { label: 'Racial or ethnic origin', types: [] },
-      { label: 'Political opinions, religious beliefs, trade-union membership', types: [] },
-      { label: 'Genetic and biometric data', types: [] },
-      { label: 'Sex life or sexual orientation', types: [] },
-      { label: 'Criminal convictions (Art. 10)', types: ['CASE_REF'] },
-    ],
-  },
-  {
-    id: 'popia',
-    label: 'South Africa: POPIA, including special information',
-    categories: [
-      ...IDENTIFIERS,
-      { label: 'Marital status and personal circumstances', types: ['MARITAL_STATUS', 'DATE'] },
-      { label: 'Employment history', types: ['OCCUPATION'] },
-      { label: 'Health, including disability', types: ['HEALTH'] },
-      { label: 'Financial history', types: ['FINANCIAL', 'IBAN', 'CREDIT_CARD'] },
-      { label: 'Religion, race, ethnic origin, trade-union membership, political views', types: [] },
-      { label: 'Biometric information', types: [] },
-      { label: 'Criminal behaviour', types: ['CASE_REF'] },
-    ],
-  },
+};
+
+/** Kinds of data a law names that limenn can't find yet; `strict`: with stricter rules. */
+export const GAPS: { label: string; laws: JurisdictionId[]; strict: boolean }[] = [
+  { label: 'Racial or ethnic origin', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Political opinions', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Religious or philosophical beliefs', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Trade-union membership', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Sex life or sexual orientation', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Genetic data', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Biometric data', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Criminal convictions and offences (only case numbers are found)', laws: ['gdpr', 'popia', 'fadp'], strict: true },
+  { label: 'Social assistance', laws: ['fadp'], strict: true },
+  { label: 'Other private sphere', laws: ['fadp'], strict: true },
+  { label: 'Gender, pregnancy, nationality, language, education, personal opinions, private letters', laws: ['popia'], strict: false },
 ];
 
 /** The settings show the types in these groups, in this order. */
@@ -164,21 +177,33 @@ export const TYPE_GROUPS: { label: string; types: EntityType[] }[] = [
 ];
 
 /** Short names of the laws, for the small markers next to each type. */
-export const LAW_SHORT: Record<JurisdictionId, string> = { fadp: 'FADP', gdpr: 'GDPR', popia: 'POPIA' };
+export const LAW_SHORT: Record<JurisdictionId, string> = { gdpr: 'GDPR', popia: 'POPIA', fadp: 'FADP' };
 
-/** The laws that name a type as personal data. */
-export function lawsFor(type: EntityType): JurisdictionId[] {
-  return JURISDICTIONS.filter((j) => j.categories.some((c) => c.types.includes(type))).map((j) => j.id);
+/** Country flags for the column headers (emoji: drawn by the system font, nothing loaded). */
+export const LAW_FLAG: Record<JurisdictionId, string> = { gdpr: '🇪🇺', popia: '🇿🇦', fadp: '🇨🇭' };
+
+/** Recommended: every type replaced. An organisation's standard, when set, takes its place. */
+export const DEFAULT_DISABLED: EntityType[] = [];
+
+/** Same types switched off, in any order. */
+export const sameTypes = (a: EntityType[], b: EntityType[]) => a.length === b.length && a.every((t) => b.includes(t));
+
+/** The warning for switched-off personal data: a count and the first few, never the whole list. */
+export function offWarning(off: EntityType[], label: (t: EntityType) => string, show = 3): { title: string; description: string } | null {
+  if (!off.length) return null;
+  if (off.length >= ALL_TYPES.length - 1) return { title: 'Protection is off', description: 'Personal data is sent to the assistant unchanged.' };
+  const names = off.slice(0, show).map(label).join(', ') + (off.length > show ? ` and ${off.length - show} more` : '');
+  return { title: `${off.length} kind${off.length === 1 ? ' is' : 's are'} sent unchanged`, description: `${names}: switched off, so the assistant sees them.` };
 }
 
-/** Types a jurisdiction needs replaced; everything else is a free choice. */
-export function jurisdictionTypes(id: JurisdictionId): EntityType[] {
-  const j = JURISDICTIONS.find((x) => x.id === id);
-  return j ? [...new Set(j.categories.flatMap((c) => c.types))] : ALL_TYPES;
-}
+/** The laws in the order of the settings' columns. */
+export const LAWS: JurisdictionId[] = ['gdpr', 'popia', 'fadp'];
 
-/** Categories of a jurisdiction limenn can't filter yet. */
-export const jurisdictionGaps = (id: JurisdictionId) => JURISDICTIONS.find((x) => x.id === id)?.categories.filter((c) => !c.types.length).map((c) => c.label) ?? [];
+/** The laws under which a type is personal data. */
+export const lawsFor = (type: EntityType): JurisdictionId[] => LAWS.filter((l) => LAW_BASIS[type][l]);
+
+/** Switched-off types to warn about: personal data under the organisation's law, or under every law if none is set. */
+export const coveredTypes = (law?: JurisdictionId): EntityType[] => ALL_TYPES.filter((t) => (law ? LAW_BASIS[t][law] : lawsFor(t).length === LAWS.length));
 
 const isType = (t: unknown): t is EntityType => ALL_TYPES.includes(t as EntityType);
 
@@ -189,7 +214,7 @@ export function parsePolicy(raw: unknown): OrgPolicy | null {
   const p: OrgPolicy = {};
   if (Array.isArray(o.disabledTypes)) p.disabledTypes = o.disabledTypes.filter(isType);
   if (o.locked === true) p.locked = true;
-  if (o.jurisdiction === 'fadp' || o.jurisdiction === 'gdpr' || o.jurisdiction === 'popia') p.jurisdiction = o.jurisdiction;
+  if (o.jurisdiction === 'gdpr' || o.jurisdiction === 'popia' || o.jurisdiction === 'fadp') p.jurisdiction = o.jurisdiction;
   return Object.keys(p).length ? p : null;
 }
 
