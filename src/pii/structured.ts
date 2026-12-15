@@ -123,11 +123,9 @@ const COURT_REFS: RegExp[] = [
 ];
 const PLURAL_NOS = /(?<![\p{L}])(?:nos|Nos|Nrn|n°s)\.?[ \t]*\d{2,6}(?:\/\d{2,4})?(?:[ \t]*(?:,|and|und|et|e)[ \t]*\d{2,6}(?:\/\d{2,4})?)+/gu;
 
-// Swiss plates "ZH 123456", "TI 98765" (≥3 digits); health card numbers (20 digits, 807…); GLN (13 digits, 76…);
-// ZSR numbers (letter + 6 digits); VIN-like frame numbers.
-const CANTONS = 'AG|AI|AR|BE|BL|BS|FR|GE|GL|GR|JU|LU|NE|NW|OW|SG|SH|SO|SZ|TG|TI|UR|VD|VS|ZG|ZH|FL';
+// Health card numbers (20 digits, 807…); GLN (13 digits, 76…); ZSR numbers (letter + 6 digits); VIN-like frame
+// numbers. (Vehicle plates: vehicle.ts.)
 const OTHER_IDS: RegExp[] = [
-  new RegExp(`(?<![\\p{L}\\p{N}])(?:${CANTONS})[ \\t]?\\d{3,6}(?![\\p{L}\\p{N}'’.,])`, 'gu'),
   /(?<![\d])807\d{2}[ ]?\d{4}[ ]?\d{4}[ ]?\d{4}[ ]?\d{3}(?!\d)/g,
   /(?<![\d])76\d{11}(?!\d)/g,
   /(?<![\p{L}\p{N}])[A-Z]\d{6}(?![\p{L}\p{N}])/gu,
@@ -154,11 +152,7 @@ export function detectIds(text: string): Entity[] {
   }
   for (const re of OTHER_IDS) {
     re.lastIndex = 0;
-    for (const m of text.matchAll(re)) {
-      // "BE 2025" / "AG 1000"-like year or postcode-looking matches are too ambiguous.
-      if (/^(?:[A-Z]{2})[ \t]?(?:19|20)\d{2}$/.test(m[0]) || /^[A-Z]{2}[ \t]?\d{4}$/.test(m[0])) continue;
-      out.push(e(text, m.index!, m.index! + m[0].length, 'ID_NUMBER', 0.85));
-    }
+    for (const m of text.matchAll(re)) out.push(e(text, m.index!, m.index! + m[0].length, 'ID_NUMBER', 0.85));
   }
   LABELLED_ID.lastIndex = 0;
   for (const m of text.matchAll(LABELLED_ID)) {
@@ -288,23 +282,6 @@ function detectAccountHolders(text: string, out: Entity[]) {
   }
 }
 
-// Vehicle registrations near a vehicle word: "registration EC 321-654", "Toyota Fortuner, EC 456-789",
-// "Kennzeichen ZH 123456", "CA 123-456", "ND 12345", Gauteng "YZ 14 NH GP". Spaces only: a tab is a cell border.
-const PLATE = /(?<![\p{L}\p{N}])[A-Z]{1,3} ?\d{2,6}(?:[ -]\d{2,4})?(?: [A-Z]{1,3}){0,2}(?![\p{L}\p{N}]|-\d)/gu;
-const VEHICLE_CONTEXT = /(?:vehicle|registration|reg\.|number plate|licen[cs]e plate|plate|car\b|bakkie|Toyota|Suzuki|Volkswagen|VW|BMW|Mercedes|Ford|Nissan|Hyundai|Kia|Honda|Mazda|Renault|Fahrzeug|Kennzeichen|Auto|véhicule|plaque|immatriculation|veicolo|targa)/i;
-
-function detectPlates(text: string, out: Entity[]) {
-  PLATE.lastIndex = 0;
-  for (const m of text.matchAll(PLATE)) {
-    const v = m[0];
-    if (!/\d/.test(v) || !/[A-Z]/.test(v) || /^(?:ISO|EN|DIN|IEC|RFC|CVE|ART|Rule|Unit|Page|No|Nr)\b/i.test(v)) continue;
-    // A plate is letters + digits with a separator or province code; plain "INV01437" codes are left to detectIds.
-    if (!/[ -]/.test(v)) continue;
-    const before = text.slice(Math.max(0, m.index! - 60), m.index!);
-    if (!VEHICLE_CONTEXT.test(before)) continue;
-    out.push(e(text, m.index!, m.index! + v.length, 'ID_NUMBER', 0.9));
-  }
-}
 /** Floor markers in German addresses: "3. OG", "EG", "DG". */
 export const FLOOR_WORD = /^(?:OG|EG|UG|DG|KG|OBERGESCHOSS|ERDGESCHOSS|DACHGESCHOSS)$/;
 /** Street names, also abbreviated: "Marktstr", "Bahnhofstrasse", "Rosenweg". */
@@ -505,7 +482,6 @@ export function detectPeopleAndOrgs(text: string): Entity[] {
     out.push(e(text, m.index!, m.index! + m[0].length, 'PERSON', 0.9));
   }
   detectAccountHolders(text, out);
-  detectPlates(text, out);
   for (const re of ORG_RES) {
     re.lastIndex = 0;
     for (const m of text.matchAll(re)) {
@@ -567,14 +543,11 @@ export const STRUCTURED_CATALOG: RuleInfo[] = [
   ]),
   { id: 'plural-nos', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Several application numbers after nos./Nrn.; each number is masked', examples: ['nos. 511 and 513', 'Nrn. 3201/19, 3202/19'], re: PLURAL_NOS },
   ...many('swiss-id', 'detect', 'ID_NUMBER', [
-    ['Swiss vehicle plate: canton + 3–6 digits', ['ZH 123456', 'TI 98765'], OTHER_IDS[0]],
-    ['Swiss health insurance card number (20 digits, 807…)', ['80756 0123 4567 8901 234'], OTHER_IDS[1]],
-    ['GLN (13 digits, 76…)', ['7601000123456'], OTHER_IDS[2]],
-    ['ZSR number: letter + 6 digits', ['Z123456'], OTHER_IDS[3]],
-    ['Vehicle identification number (17 characters)', ['WVWZZZ1JZXW000001'], OTHER_IDS[4]],
-  ], '"BE 2025"-like year or postcode shapes are skipped'),
-  { id: 'vehicle-plate', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Vehicle plate near a vehicle word (registration, Toyota, Kennzeichen …), incl. Gauteng plates', examples: ['EC 321-654', 'CA 123-456', 'YZ 14 NH GP', 'ND 12345'], conditions: 'A vehicle word within 60 characters before; letters + digits with a separator; spaces only', re: PLATE },
-  { id: 'vehicle-context', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Vehicle words that make a plate-shaped code a plate', examples: ['registration', 'Toyota', 'Kennzeichen', 'bakkie'], re: VEHICLE_CONTEXT },
+    ['Swiss health insurance card number (20 digits, 807…)', ['80756 0123 4567 8901 234'], OTHER_IDS[0]],
+    ['GLN (13 digits, 76…)', ['7601000123456'], OTHER_IDS[1]],
+    ['ZSR number: letter + 6 digits', ['Z123456'], OTHER_IDS[2]],
+    ['Vehicle identification number (17 characters)', ['WVWZZZ1JZXW000001'], OTHER_IDS[3]],
+  ]),
   // people
   { id: 'chat-intro', group: 'detect', type: 'PERSON', file: S, definition: 'Name after "this is / hier ist / c\'est / sono", only after a greeting, at line start or after a speaker', examples: ['hi, this is steven murphy', 'hallo, hier ist eduard burri'], re: INTRO },
   { id: 'greeting', group: 'detect', type: 'PERSON', file: S, definition: 'Name after a greeting, followed by , or !', examples: ['Hi Steven,', 'Dear Ms Meier,', 'Liebe Frau Huber,', 'Bonjour Claire,'], re: GREETING },

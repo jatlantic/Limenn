@@ -23,7 +23,7 @@ export interface AccountSummary {
   plan: string;
 }
 
-/** Every type limenn detects, in the order the settings show them, with a plain label and an example. */
+/** Every type limenn detects, in the order the settings show them, with a plain label and a Swiss example. */
 export const TYPE_INFO: { type: EntityType; label: string; example: string }[] = [
   { type: 'PERSON', label: 'Names of people', example: 'Anna Brunner' },
   { type: 'ORG', label: 'Companies and organisations', example: 'Brunner Treuhand AG' },
@@ -35,6 +35,7 @@ export const TYPE_INFO: { type: EntityType; label: string; example: string }[] =
   { type: 'NATIONAL_ID', label: 'National ID and social security numbers', example: '756.1234.5678.97' },
   { type: 'ID_NUMBER', label: 'Other ID, customer and contract numbers', example: 'K-204-881' },
   { type: 'CASE_REF', label: 'Case and file references', example: 'Az. 12 O 345/24' },
+  { type: 'VEHICLE_PLATE', label: 'Vehicle number plates', example: 'ZH 123456' },
   { type: 'IBAN', label: 'Bank accounts (IBAN)', example: 'CH93 0076 2011 6238 5295 7' },
   { type: 'CREDIT_CARD', label: 'Card numbers', example: '4111 1111 1111 1111' },
   { type: 'FINANCIAL', label: 'Money amounts (see "Money amounts")', example: 'CHF 8 400' },
@@ -49,6 +50,50 @@ export const ALL_TYPES = TYPE_INFO.map((t) => t.type);
 
 export type JurisdictionId = 'fadp' | 'gdpr' | 'popia';
 
+/** Examples in the chosen law's country (GDPR: Germany as the common case); the Swiss ones above are the default. */
+const EXAMPLES: Record<Exclude<JurisdictionId, 'fadp'>, Partial<Record<EntityType, string>>> = {
+  gdpr: {
+    PERSON: 'Lena Schmidt',
+    ORG: 'Schmidt Steuerberatung GmbH',
+    ADDRESS: 'Hauptstraße 5',
+    LOCATION: 'München, Bayern',
+    POSTAL_CODE: '80331',
+    EMAIL: 'lena@kanzlei.de',
+    PHONE: '+49 89 1234567',
+    NATIONAL_ID: '65 170839 J 003',
+    ID_NUMBER: 'KD-2024-0815',
+    CASE_REF: 'Az. 3 C 117/24',
+    VEHICLE_PLATE: 'M-AB 1234',
+    IBAN: 'DE89 3704 0044 0532 0130 00',
+    FINANCIAL: '8.400 €',
+    DATE: '12.03.1984',
+    URL: 'kanzlei-schmidt.de/team',
+  },
+  popia: {
+    PERSON: 'Thandi Nkosi',
+    ORG: 'Nkosi Attorneys Inc.',
+    ADDRESS: '14 Long Street',
+    LOCATION: 'Cape Town, Western Cape',
+    POSTAL_CODE: '8001',
+    EMAIL: 'thandi@nkosi.co.za',
+    PHONE: '+27 21 123 4567',
+    NATIONAL_ID: '8001015009087',
+    ID_NUMBER: '2016/495765/07',
+    CASE_REF: 'Case No. 2024/118',
+    VEHICLE_PLATE: 'CA 123-456',
+    IBAN: 'GB29 NWBK 6016 1331 9268 19',
+    FINANCIAL: 'R 8 400',
+    DATE: '1984/03/12',
+    URL: 'nkosi.co.za/team',
+  },
+};
+
+/** The example shown for a type: from the chosen law's country, else Swiss. */
+export function typeExample(type: EntityType, jurisdiction?: JurisdictionId | ''): string {
+  const own = jurisdiction && jurisdiction !== 'fadp' ? EXAMPLES[jurisdiction][type] : undefined;
+  return own ?? TYPE_INFO.find((t) => t.type === type)?.example ?? '';
+}
+
 /** A category the law names, and the types that cover it today (empty: limenn doesn't detect it yet). */
 export interface Category {
   label: string;
@@ -62,7 +107,7 @@ const IDENTIFIERS: Category[] = [
   { label: 'Identification numbers', types: ['NATIONAL_ID', 'ID_NUMBER', 'CASE_REF'] },
   { label: 'Financial accounts', types: ['IBAN', 'CREDIT_CARD'] },
   { label: 'Online identifiers', types: ['IP', 'URL'] },
-  { label: 'Vehicle number plates', types: [] },
+  { label: 'Vehicle number plates', types: ['VEHICLE_PLATE'] },
 ];
 
 /** Defaults per law. Gaps are listed, not hidden: v0.1 doesn't filter every category yet. */
@@ -107,6 +152,24 @@ export const JURISDICTIONS: { id: JurisdictionId; label: string; categories: Cat
     ],
   },
 ];
+
+/** The settings show the types in these groups, in this order. */
+export const TYPE_GROUPS: { label: string; types: EntityType[] }[] = [
+  { label: 'People', types: ['PERSON', 'DATE', 'MARITAL_STATUS', 'OCCUPATION', 'HEALTH'] },
+  { label: 'Contact and places', types: ['ADDRESS', 'POSTAL_CODE', 'LOCATION', 'EMAIL', 'PHONE'] },
+  { label: 'ID numbers and references', types: ['NATIONAL_ID', 'ID_NUMBER', 'CASE_REF', 'VEHICLE_PLATE'] },
+  { label: 'Money', types: ['IBAN', 'CREDIT_CARD', 'FINANCIAL'] },
+  { label: 'Online', types: ['IP', 'URL'] },
+  { label: 'Companies', types: ['ORG'] },
+];
+
+/** Short names of the laws, for the small markers next to each type. */
+export const LAW_SHORT: Record<JurisdictionId, string> = { fadp: 'FADP', gdpr: 'GDPR', popia: 'POPIA' };
+
+/** The laws that name a type as personal data. */
+export function lawsFor(type: EntityType): JurisdictionId[] {
+  return JURISDICTIONS.filter((j) => j.categories.some((c) => c.types.includes(type))).map((j) => j.id);
+}
 
 /** Types a jurisdiction needs replaced; everything else is a free choice. */
 export function jurisdictionTypes(id: JurisdictionId): EntityType[] {

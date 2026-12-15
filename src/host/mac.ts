@@ -47,3 +47,16 @@ export const macAccount = {
   /** `user` null = the organisation's standard. */
   setPolicy: (user: string | null, settings: object) => macCall<void>('account.setPolicy', { user, settings: JSON.stringify(settings) }),
 };
+
+/** One chat in the app's sidebar (workspace page only). */
+export interface MacChat {
+  id: string;
+  title: string;
+  meta: string;
+  current: boolean;
+  started: boolean;
+}
+/** The app's own window: the workspace lists its chats in the native sidebar. */
+export const macUi = {
+  chats: (chats: MacChat[]) => macCall<void>('ui.chats', { chats }),
+};

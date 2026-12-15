@@ -9,7 +9,7 @@ import { PLACEHOLDER_RE } from '../pii/vault';
 import { type ContentResponse, SETTINGS_KEY } from '../shared/messages';
 import { bindModeSwitch, modeSwitchHtml } from '../shared/mode';
 import { CHAT_URL_PATTERNS, NEW_CHAT_URL, pickAdapter } from '../content/adapters';
-import { clearVault, loadProtected, loadSettings, loadVault, saveProtected } from '../shared/storage';
+import { clearVault, loadProtected, loadSettings, loadVault, saveProtected, saveSettings } from '../shared/storage';
 import { HAS_FOLDER_PICKER, IS_MAC_APP } from '../shared/platform';
 import type { Settings } from '../pii/types';
 import { attachProtect } from '../shared/protect-popover';
@@ -375,6 +375,22 @@ chrome.runtime.onMessage.addListener((msg) => {
 })();
 
 // The document vault is a beta feature, shown only when switched on in Settings (and where folders can be linked).
-const showVault = (on: boolean) => ($('docvault').hidden = !on || !HAS_FOLDER_PICKER);
+// In the Mac app this page is the Projects page of the sidebar: it shows only the projects, and offers to switch
+// them on when they are off.
+const showVault = (on: boolean) => {
+  if (IS_MAC_APP) {
+    $('docvault').hidden = false;
+    $('dv-off').hidden = on;
+    return;
+  }
+  $('docvault').hidden = !on || !HAS_FOLDER_PICKER;
+};
+if (IS_MAC_APP) {
+  document.body.classList.add('mac-projects');
+  $('dv-off-on').addEventListener('click', async () => {
+    await saveSettings({ ...(await loadSettings()), docVault: true });
+    toast('Projects are on: prepared documents can be attached in the workspace.');
+  });
+}
 loadSettings().then((s) => showVault(s.docVault));
 chrome.storage.local.onChanged.addListener((c) => c[SETTINGS_KEY] && showVault(!!(c[SETTINGS_KEY].newValue as Settings | undefined)?.docVault));

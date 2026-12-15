@@ -96,7 +96,23 @@ describe('organisation policy', () => {
 
   it('jurisdictions name types and list their gaps', () => {
     expect(jurisdictionTypes('gdpr')).toContain('HEALTH');
-    expect(jurisdictionGaps('gdpr')).toContain('Vehicle number plates');
+    expect(jurisdictionGaps('gdpr')).not.toContain('Vehicle number plates');
     expect(jurisdictionGaps('popia').length).toBeGreaterThan(0);
+  });
+});
+
+describe('settings groups and law markers', () => {
+  it('lists every type exactly once', async () => {
+    const { TYPE_GROUPS, ALL_TYPES } = await import('../src/shared/policy');
+    const listed = TYPE_GROUPS.flatMap((g) => g.types);
+    expect([...listed].sort()).toEqual([...ALL_TYPES].sort());
+    expect(new Set(listed).size).toBe(listed.length);
+  });
+  it('marks which laws require a type', async () => {
+    const { lawsFor } = await import('../src/shared/policy');
+    expect(lawsFor('PERSON')).toEqual(['fadp', 'gdpr', 'popia']);
+    expect(lawsFor('MARITAL_STATUS')).toEqual(['popia']);
+    expect(lawsFor('VEHICLE_PLATE')).toEqual(['fadp', 'gdpr', 'popia']);
+    expect(lawsFor('ORG')).toEqual([]);
   });
 });

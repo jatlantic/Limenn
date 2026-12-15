@@ -24,7 +24,7 @@ export interface EnsembleThresholds {
 export const DEFAULT_ENSEMBLE: EnsembleThresholds = {
   tokenHigh: 0.85,
   tokenLow: 0.5,
-  spanHigh: { ADDRESS: 0.3, CREDIT_CARD: 0.3, DATE: 0.3, EMAIL: 0.3, FINANCIAL: 0.9, HEALTH: 0.7, IBAN: 0.5, ID_NUMBER: 0.3, IP: 0.9, LOCATION: 0.3, NATIONAL_ID: 0.3, ORG: 0.5, PERSON: 0.7, PHONE: 0.3, POSTAL_CODE: 0.3, URL: 0.3 },
+  spanHigh: { ADDRESS: 0.3, CREDIT_CARD: 0.3, DATE: 0.3, EMAIL: 0.3, FINANCIAL: 0.9, HEALTH: 0.7, IBAN: 0.5, ID_NUMBER: 0.3, IP: 0.9, LOCATION: 0.3, NATIONAL_ID: 0.3, ORG: 0.5, PERSON: 0.7, PHONE: 0.3, POSTAL_CODE: 0.3, URL: 0.3, VEHICLE_PLATE: 0.3 },
   spanHighDefault: 0.5,
   spanLow: 0.3,
 };

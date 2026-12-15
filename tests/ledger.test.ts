@@ -49,8 +49,8 @@ describe('references and vehicles', () => {
   });
   it('finds vehicle registrations near a vehicle word', () => {
     const r = found('My vehicle is a silver Suzuki Swift, registration EC 321-654.\nA dark Toyota Fortuner, CA 456-789, was parked there.');
-    expect(r).toContainEqual(['ID_NUMBER', 'EC 321-654']);
-    expect(r).toContainEqual(['ID_NUMBER', 'CA 456-789']);
+    expect(r).toContainEqual(['VEHICLE_PLATE', 'EC 321-654']);
+    expect(r).toContainEqual(['VEHICLE_PLATE', 'CA 456-789']);
     expect(found('See Rule 2.3 and section AB 12-34 of the rules.').filter(([, v]) => v === 'AB 12-34')).toEqual([]);
   });
 });
@@ -125,7 +125,7 @@ describe('tables (POPIA registers)', () => {
     const r = found('Unit\tResident\tVehicle\tRegistration\tRemote no.\tCell\n52\tKagiso Zungu\tToyota Corolla\tYZ 14 NH GP\t31430\t084-299-3175\n1\tLwazi Mabuza');
     for (const [, text] of r) expect(text).not.toMatch(/[\t\n]/);
     expect(r).toContainEqual(['PHONE', '084-299-3175']);
-    expect(r).toContainEqual(['ID_NUMBER', 'YZ 14 NH GP']);
+    expect(r).toContainEqual(['VEHICLE_PLATE', 'YZ 14 NH GP']);
   });
   it('masks cells under person, address and ID headers, and key/value rows', () => {
     const r = found('Unit\tOwner\tID number\tPostal address\tBank\n18\tRADEBE, LWAZI\t8001015009087\tPO Box 12, George, 6530\tStandard Bank\n19\tVacant\t\t\t');

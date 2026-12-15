@@ -10,11 +10,13 @@ import { PIPELINE_CATALOG } from './pipeline';
 import { PUBLIC_TERMS_CATALOG } from './public-terms';
 import { REGEX_CATALOG } from './regex';
 import { STRUCTURED_CATALOG } from './structured';
+import { VEHICLE_CATALOG } from './vehicle';
 import type { RuleInfo } from './types';
 
 export const RULE_CATALOG: RuleInfo[] = [
   ...REGEX_CATALOG,
   ...STRUCTURED_CATALOG,
+  ...VEHICLE_CATALOG,
   ...DEMOGRAPHIC_CATALOG,
   ...HEALTH_CATALOG,
   ...FINANCE_CATALOG,

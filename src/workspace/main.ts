@@ -3,6 +3,7 @@
 // the answer comes back here with the real values filled in. Switching assistants carries the conversation
 // so far along, as cleaned text only.
 import { IS_MAC_APP } from '../shared/platform';
+import { macUi } from '../host/mac';
 import type { SiteAdapter } from '../content/adapters';
 import { DOCVAULT_KEY, type DocVaultState, emptyDocVault, HISTORY_KEY, type HistoryEntry, type JobFile, type JobState, JOBS_KEY, WS_TABS_KEY } from '../shared/jobs';
 import { logoSvg } from '../shared/logo';
@@ -104,7 +105,7 @@ let docVault: DocVaultState = emptyDocVault();
 let busy = false;
 
 const save = () => {
-  if (!$('history').hidden) renderHistory();
+  if (!$('history').hidden || IS_MAC_APP) renderHistory();
   return chrome.storage.session.set({ [THREAD_KEY]: thread, [ARCHIVE_KEY]: archive }).catch(() => {});
 };
 
@@ -456,13 +457,14 @@ document.querySelectorAll<HTMLButtonElement>('.sites button').forEach((b) =>
     $('prompt').focus();
   }),
 );
-$('new-chat').addEventListener('click', () => {
+function newChat() {
   archiveCurrent();
   thread = freshThread(thread.site, true);
   save();
   render();
   $('prompt').focus();
-});
+}
+$('new-chat').addEventListener('click', newChat);
 // Protection mode (off · review · protect): the same setting as the Limenn bar and the side panel.
 let mode: Mode = 'protect';
 $('mode-slot').outerHTML = modeSwitchHtml();
@@ -483,14 +485,33 @@ function archiveCurrent() {
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-/** Left sidebar, like ChatGPT: New chat on top, then this session's chats (newest first). */
-function renderHistory() {
-  const chats = [thread, ...archive.slice().reverse()].filter((t, i) => i === 0 || t.turns.length);
-  $('history-list').innerHTML = chats
+/** This session's chats, the open one first, then the others newest first. */
+function chatItems() {
+  return [thread, ...archive.slice().reverse()]
+    .filter((t, i) => i === 0 || t.turns.length)
     .map((t) => {
       const first = t.turns[0];
       const title = t.title || (first ? first.prompt || first.files.join(', ') || '(document only)' : 'New chat');
       const meta = first ? `${LABEL[first.site]} · ${time(t.startedAt)} · ${t.turns.length} message${t.turns.length === 1 ? '' : 's'}` : 'not started yet';
+      return { t, title, meta };
+    });
+}
+
+/** Mac app: the chats are listed in the app's own sidebar. Sent only when the list changed. */
+let sentChats = '';
+function publishChats() {
+  const list = chatItems().map(({ t, title, meta }) => ({ id: t.id, title: title.slice(0, 200), meta, current: t.id === thread.id, started: t.turns.length > 0 }));
+  const json = JSON.stringify(list);
+  if (json === sentChats) return;
+  sentChats = json;
+  macUi.chats(list).catch(() => (sentChats = ''));
+}
+
+/** Left sidebar, like ChatGPT: New chat on top, then this session's chats (newest first). */
+function renderHistory() {
+  if (IS_MAC_APP) return publishChats();
+  $('history-list').innerHTML = chatItems()
+    .map(({ t, title, meta }) => {
       const pick = t.turns.length
         ? `<input type="checkbox" data-select="${t.id}" aria-label="Select this chat" title="Select to delete"${selected.has(t.id) ? ' checked' : ''} />`
         : '';
@@ -522,11 +543,11 @@ $('history-btn').innerHTML = ICON.sidebar;
 // The sidebar starts below the header, whatever height the header has.
 new ResizeObserver(() => document.body.style.setProperty('--ws-top-h', `${document.querySelector('.ws-top')!.getBoundingClientRect().height}px`)).observe(document.querySelector('.ws-top')!);
 $('new-chat').insertAdjacentHTML('afterbegin', ICON.plus);
-setHistoryOpen(WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false);
+setHistoryOpen(!IS_MAC_APP && WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false);
 $('history-btn').addEventListener('click', () => setHistoryOpen($('history').hidden === true));
 // The window got narrow (e.g. the details panel opened beside it): the sidebar would cover the chat, so close it;
 // wide again: back to how the user left it.
-WIDE.addEventListener('change', () => setHistoryOpen(WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false));
+WIDE.addEventListener('change', () => setHistoryOpen(!IS_MAC_APP && WIDE.matches && localStorage.getItem('limenn.ws.sidebar') !== '0', false));
 $('prompt').addEventListener('focus', () => chrome.runtime.sendMessage({ type: 'limenn:warm', span: true }).catch(() => {}), { once: true });
 if (IS_MAC_APP) {
   $('empty-intro').textContent =
@@ -545,6 +566,9 @@ $('history-list').addEventListener('change', (e) => {
 $('history-list').addEventListener('click', (e) => {
   if ((e.target as HTMLElement).closest('input[data-select]')) return;
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-thread]')?.dataset.thread;
+  if (id) openChat(id);
+});
+function openChat(id: string) {
   const found = archive.find((t) => t.id === id);
   if (!found || id === thread.id) return;
   // Reopen it: continuing starts fresh chats that receive the conversation so far as cleaned context.
@@ -553,13 +577,16 @@ $('history-list').addEventListener('click', (e) => {
   archive = archive.filter((t) => t.id !== found.id);
   save();
   render().then(scrollDown);
-  if (!WIDE.matches) setHistoryOpen(false);
-});
-$('history-clear').addEventListener('click', async () => {
-  const n = selected.size;
-  if (n) {
-    archive = archive.filter((t) => !selected.has(t.id));
-    if (selected.has(thread.id)) thread = freshThread(thread.site, true);
+  if (!WIDE.matches && !IS_MAC_APP) setHistoryOpen(false);
+}
+$('history-clear').addEventListener('click', () => deleteChats(selected.size ? [...selected] : null));
+/** Deletes these chats, or every chat of the session (null). */
+async function deleteChats(ids: string[] | null) {
+  const n = ids?.length ?? 0;
+  if (ids) {
+    const gone = new Set(ids);
+    archive = archive.filter((t) => !gone.has(t.id));
+    if (gone.has(thread.id)) thread = freshThread(thread.site, true);
   } else {
     await chrome.storage.session.remove([HISTORY_KEY, ARCHIVE_KEY]);
     archive = [];
@@ -570,7 +597,17 @@ $('history-clear').addEventListener('click', async () => {
   renderHistory();
   render();
   toast(n ? `${n} chat${n === 1 ? '' : 's'} deleted.` : 'All chats of this session deleted.');
-});
+}
+// Mac app: the sidebar is the app's own; it asks for a chat, a new one, or a deletion.
+if (IS_MAC_APP) {
+  document.body.classList.add('mac-app');
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === 'limenn:chats:open' && typeof msg.id === 'string') openChat(msg.id);
+    else if (msg?.type === 'limenn:chats:new') newChat();
+    else if (msg?.type === 'limenn:chats:delete') void deleteChats(typeof msg.id === 'string' ? [msg.id] : null);
+    return false;
+  });
+}
 // Messages asked in the limenn bar on the chat tab this workspace drives belong to the same conversation: show them here.
 const SITE_OF_LABEL = Object.fromEntries(ALL_SITES.map((s) => [LABEL[s], s])) as Record<string, Site>;
 async function adoptBarTurns(entries: HistoryEntry[]) {

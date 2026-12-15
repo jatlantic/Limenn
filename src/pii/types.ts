@@ -12,6 +12,8 @@ export type EntityType =
   /** Case / file reference (Aktenzeichen): "Az. 12 O 345/24". */
   | 'CASE_REF'
   | 'DATE'
+  /** Vehicle number plate: "ZH 123456", "M-AB 1234", "CA 123-456". */
+  | 'VEHICLE_PLATE'
   | 'IP'
   | 'URL'
   | 'POSTAL_CODE'
@@ -98,6 +100,8 @@ export interface Settings {
   disabledTypes: EntityType[];
   /** Word, Excel and PowerPoint files go out as cleaned copies of the same file instead of text (3.1). */
   sameFormat: boolean;
+  /** The law chosen under "Start from a law" (marks its types, sets the examples); '' = none. */
+  jurisdiction?: 'fadp' | 'gdpr' | 'popia' | '';
 }
 
 export const DEFAULT_SETTINGS: Settings = {

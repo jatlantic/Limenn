@@ -40,8 +40,14 @@ import {
   parseAccount,
   parsePolicy,
   POLICY_KEY,
+  LAW_SHORT,
+  lawsFor,
+  TYPE_GROUPS,
   TYPE_INFO,
+  typeExample,
 } from '../shared/policy';
+
+const INFO = Object.fromEntries(TYPE_INFO.map((t) => [t.type, t])) as Record<EntityType, (typeof TYPE_INFO)[number]>;
 
 const NEXT_GEN = [
   { value: 'vault', label: 'For prompts and vault documents (recommended)' },
@@ -248,18 +254,36 @@ function TypeSwitches({ disabled, onChange, locked, jurisdiction }: { disabled: 
         <Button label="all on" variant="ghost" size="sm" isDisabled={locked} onClick={() => onChange([])} />
         <Button label="all off" variant="ghost" size="sm" isDisabled={locked} onClick={() => onChange([...ALL_TYPES])} />
       </HStack>
-      <Grid columns={{ minWidth: 220, max: 2 }} gap={2}>
-        {TYPE_INFO.map((t) => (
-          <CheckboxInput
-            key={t.type}
-            label={t.label}
-            description={`${t.example}${required.has(t.type) ? ' · named by the law you chose' : ''}`}
-            value={!off.has(t.type)}
-            isDisabled={locked}
-            onChange={(on) => onChange(on ? disabled.filter((x) => x !== t.type) : [...disabled, t.type])}
-          />
-        ))}
-      </Grid>
+      <Text type="supporting" color="secondary">Markers show which laws require a type to be protected.</Text>
+      {TYPE_GROUPS.map((g) => (
+        <VStack key={g.label} gap={2}>
+          <Text weight="semibold">{g.label}</Text>
+          <Grid columns={{ minWidth: 220, max: 2 }} gap={3}>
+            {g.types.map((type) => {
+              const t = INFO[type];
+              const laws = lawsFor(type);
+              return (
+                <VStack key={type} gap={1}>
+                  <CheckboxInput
+                    label={t.label}
+                    description={`e.g. ${typeExample(type, jurisdiction)}`}
+                    value={!off.has(type)}
+                    isDisabled={locked}
+                    onChange={(on) => onChange(on ? disabled.filter((x) => x !== type) : [...disabled, type])}
+                  />
+                  <HStack gap={1} wrap="wrap">
+                    {laws.length ? (
+                      laws.map((l) => <Badge key={l} label={LAW_SHORT[l]} variant={l === jurisdiction ? 'info' : 'neutral'} />)
+                    ) : (
+                      <Text type="supporting" color="secondary">not required by these laws</Text>
+                    )}
+                  </HStack>
+                </VStack>
+              );
+            })}
+          </Grid>
+        </VStack>
+      ))}
       {jurisdiction && [...required].some((t) => off.has(t)) && (
         <Banner status="warning" title="Some types the law names are switched off" description="They reach the assistant unchanged." />
       )}
@@ -274,9 +298,13 @@ function TypesSection() {
   const showToast = useToast();
   const { account, policy } = useOrg();
   const [s, setS] = useState<Settings | null>(null);
-  const [jur, setJur] = useState<JurisdictionId | ''>('');
   useEffect(() => void loadSettings().then(setS), [policy]);
   if (!s) return null;
+  const jur = s.jurisdiction ?? '';
+  const setJur = async (jurisdiction: JurisdictionId | '') => {
+    setS({ ...s, jurisdiction });
+    await saveSettings({ ...(await loadSettings()), jurisdiction });
+  };
   const { locked } = effectiveDisabled(s.disabledTypes, policy);
   const save = async (disabledTypes: EntityType[]) => {
     setS({ ...s, disabledTypes });
@@ -297,10 +325,10 @@ function TypesSection() {
           description="Marks the kinds of data the law names and lists those limenn can't filter yet. Nothing is switched off for you."
           options={JURISDICTION_OPTIONS}
           value={jur}
-          onChange={(v) => setJur((v ?? '') as JurisdictionId | '')}
+          onChange={(v) => void setJur((v ?? '') as JurisdictionId | '')}
         />
       )}
-      <TypeSwitches disabled={s.disabledTypes} onChange={save} locked={locked} jurisdiction={jur || policy?.jurisdiction} />
+      <TypeSwitches disabled={s.disabledTypes} onChange={save} locked={locked} jurisdiction={(locked && policy?.jurisdiction) || jur || policy?.jurisdiction} />
     </SettingsSection>
   );
 }
@@ -366,7 +394,9 @@ function GeneralSections() {
     (v: Settings[K]) =>
       setS({ ...s, [k]: v });
   const save = async () => {
-    await saveSettings({ ...(await loadSettings()), ...s, allowList: s.allowList.map((x) => x.trim()).filter(Boolean) });
+    // The type switches and the law are saved by their own section: don't overwrite them with this page's older copy.
+    const { disabledTypes: _types, jurisdiction: _law, ...own } = s;
+    await saveSettings({ ...(await loadSettings()), ...own, allowList: s.allowList.map((x) => x.trim()).filter(Boolean) });
     showToast({ body: 'Saved.', uniqueID: 'saved' });
   };
 

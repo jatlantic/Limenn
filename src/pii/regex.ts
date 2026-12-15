@@ -1,6 +1,7 @@
 import { detectFinancial, type FinancialPolicy } from './finance';
 import { detectDemographic } from './demographic';
 import { detectHealth } from './health';
+import { detectVehiclePlates } from './vehicle';
 import { detectAddresses, detectBuildings, detectByColumn, detectDates, detectIds, detectPeopleAndOrgs } from './structured';
 import type { Entity, EntityType, RuleInfo } from './types';
 
@@ -45,7 +46,7 @@ export function sameLine(re: RegExp): RegExp {
 }
 
 /** Types whose value is a number: a cell border inside keeps the cell with the most digits. */
-const NUMBERISH = new Set<EntityType>(['PHONE', 'ID_NUMBER', 'NATIONAL_ID', 'IBAN', 'CREDIT_CARD', 'POSTAL_CODE', 'CASE_REF', 'IP', 'FINANCIAL', 'DATE']);
+const NUMBERISH = new Set<EntityType>(['PHONE', 'ID_NUMBER', 'NATIONAL_ID', 'IBAN', 'CREDIT_CARD', 'POSTAL_CODE', 'CASE_REF', 'VEHICLE_PLATE', 'IP', 'FINANCIAL', 'DATE']);
 
 /**
  * A detection that still spans a tab (cell border) keeps one cell: for numbers the one with the most digits, for
@@ -198,8 +199,6 @@ const RULES: Rule[] = ([
       return m.includes('-') ? d >= 4 && m.length >= 7 : d >= 2 && l >= 1 && m.length >= 8 && !/^[A-Z]+\d{1,2}$/.test(m);
     },
   },
-  // Licence plates after a label: "license plate K4R-278", "Kennzeichen ZH 123456", "plaque VD 4521"
-  { type: 'ID_NUMBER', id: 'plate-labelled', definition: 'Licence plate after a licence-plate label', examples: ['license plate K4R-278'], re: /\b(?:license|licence)[ \t]plate(?:[ \t]number)?[ \t:*]*([A-Z0-9]{1,4}(?:[ -][A-Z0-9]{1,4}){1,4})\b/gi, group: 1 },
   // ECHR-style application numbers: "application no. 32340/96", "(47676/99)"
   { type: 'ID_NUMBER', id: 'echr-number', definition: 'ECHR-style application number', examples: ['application no. 32340/96'], re: /(?<![\p{N}/.])\d{4,6}\/(?:\d{2}|(?:19|20)\d{2})(?![\p{N}/])/gu },
   {
@@ -237,7 +236,9 @@ function detectNameIntros(text: string): Entity[] {
 }
 
 export function detectRegex(text: string, opts: { financialPolicy?: FinancialPolicy } = {}): Entity[] {
+  // Plates first: a plate and an ID rule finding the same span keep the plate (the merge is stable for equal spans).
   const out: Entity[] = [
+    ...detectVehiclePlates(text),
     ...detectNameIntros(text),
     ...detectDates(text),
     ...detectIds(text),

@@ -25,7 +25,7 @@ export const GLINER_LABELS: Record<string, EntityType> = {
   'passport number': 'ID_NUMBER',
   'account number': 'ID_NUMBER',
   'customer id': 'ID_NUMBER',
-  'license plate': 'ID_NUMBER',
+  'license plate': 'VEHICLE_PLATE',
   'ip address': 'IP',
   url: 'URL',
   'medical condition': 'HEALTH',

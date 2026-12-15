@@ -244,7 +244,7 @@ export function hasTypeShape(e: Pick<Entity, 'type' | 'text'>): boolean {
   const digits = t.replace(/\D/g, '').length;
   if (e.type === 'PHONE') return digits >= 7;
   if (e.type === 'IBAN') return /^[A-Z]{2}\d{2}/i.test(t.replace(/\s/g, '')) && digits >= 10;
-  if (e.type === 'ID_NUMBER' || e.type === 'NATIONAL_ID' || e.type === 'CREDIT_CARD') return digits >= 1 && t.replace(/[\s.-]/g, '').length >= 4;
+  if (e.type === 'ID_NUMBER' || e.type === 'NATIONAL_ID' || e.type === 'CREDIT_CARD' || e.type === 'VEHICLE_PLATE') return digits >= 1 && t.replace(/[\s.-]/g, '').length >= 4;
   return true;
 }
 
@@ -268,7 +268,7 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
   // Model hits pass the allow list, the public-term filter and the proper-noun gate (roles, pronouns…).
   // An amount needs a number: "monthly salary" or "the settlement" on their own say nothing about anyone's money.
   // Numbers need a digit: the span model sometimes labels the words "customer account" as an account number.
-  const NUMBER_TYPES = ['ID_NUMBER', 'IBAN', 'CREDIT_CARD', 'PHONE', 'NATIONAL_ID', 'POSTAL_CODE', 'CASE_REF', 'IP'];
+  const NUMBER_TYPES = ['ID_NUMBER', 'IBAN', 'CREDIT_CARD', 'PHONE', 'NATIONAL_ID', 'POSTAL_CODE', 'CASE_REF', 'VEHICLE_PLATE', 'IP'];
   const keepModelHit = (e: Entity) =>
     notAllowed(e) && !isPublic(e) && passesProperNounGate(e, text) && (e.type !== 'DATE' || isDateLike(e.text)) && (e.type !== 'FINANCIAL' || (settings.financialPolicy !== 'none' && /\d/.test(e.text))) && (!NUMBER_TYPES.includes(e.type) || /\d/.test(e.text)) && hasTypeShape(e);
   const ens = { ...DEFAULT_ENSEMBLE, tokenHigh: settings.nerThreshold, ...settings.ensemble };

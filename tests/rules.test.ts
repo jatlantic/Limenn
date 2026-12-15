@@ -1,3 +1,4 @@
+import { detectVehiclePlates } from '../src/pii/vehicle';
 import { describe, expect, it } from 'vitest';
 import { detectFinancial } from '../src/pii/finance';
 import { residualRisks } from '../src/pii/guard';
@@ -134,7 +135,7 @@ describe('generic additions', () => {
   it.each([
     ['Berufserfahrung 03/2019 – 05/2022', '03/2019', detectDates],
     ['seit März 2019 bei der Firma', 'März 2019', detectDates],
-    ['Kennzeichen ZH 123456 parkiert', 'ZH 123456', detectIds],
+    ['Kennzeichen ZH 123456 parkiert', 'ZH 123456', detectVehiclePlates],
     ['Versichertenkarte 80756 0001 2345 6789 012', '80756 0001 2345 6789 012', detectIds],
     ['ZSR K123456, GLN 7601000123456', 'K123456', detectIds],
     ['Gespräch mit M. Rossi vereinbart', 'M. Rossi', detectPeopleAndOrgs],
@@ -148,7 +149,7 @@ describe('generic additions', () => {
     expect(texts(detectFinancial(t))).toEqual(['CHF 84.20', "CHF 5'200.00"]);
   });
 
-  it('keeps plate-like years and postcodes out', () => expect(detectIds('BE 2025 und GE 1205')).toHaveLength(0));
+  it('keeps plate-like years and postcodes out', () => expect([...detectIds('BE 2025 und GE 1205'), ...detectVehiclePlates('BE 2025 und GE 1205')]).toHaveLength(0));
 });
 
 it.each([

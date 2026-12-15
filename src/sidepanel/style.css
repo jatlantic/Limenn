@@ -159,3 +159,8 @@ code { font: 11.5px var(--mono); background: var(--accent-soft); color: var(--ac
 .panel-foot { padding: 14px 2px 4px; text-align: center; }
 .panel-foot .link { border: 0; background: none; font: 400 10.5px var(--mono); color: var(--muted); cursor: pointer; }
 .panel-foot .link:hover { color: var(--accent); }
+
+/* Mac app: this page is the Projects page in the main window; the message details are not used there. */
+body.mac-projects .top, body.mac-projects #model, body.mac-projects #empty, body.mac-projects #job { display: none !important; }
+body.mac-projects main { max-width: 720px; margin: 0 auto; padding-top: 32px; }
+.dv-off { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin: 8px 0; }

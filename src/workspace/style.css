@@ -163,3 +163,8 @@ body.off .box-row .hint { color: var(--red); }
 .status.suggest .chip-add { border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 99px; padding: 2px 8px; font: inherit; cursor: pointer; }
 .status.suggest .chip-add:hover { background: var(--accent); color: #fff; }
 .status.suggest .ok { color: var(--accent); }
+
+/* Mac app: chats, assistants and settings are in the app's own sidebar; there is no side panel. */
+body.mac-app #history-btn, body.mac-app #history, body.mac-app #details-btn { display: none; }
+/* …and the brand sits in the window's own header, so the page doesn't repeat it. */
+body.mac-app .ws-top .brand { display: none; }
