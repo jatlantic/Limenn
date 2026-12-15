@@ -164,10 +164,18 @@ async function pressSend(timeout = 60000) {
     throw Object.assign(new Error(withSiteError('The send button stayed disabled (the upload may not have finished).')), { name: 'SendUnavailable' });
   });
   await wait(250);
+  const users = () => document.querySelectorAll(SELECTORS.userMessage).length;
+  const answers = () => qAll(SELECTORS.assistantMessage).length;
+  const before = { users: users(), answers: answers(), url: location.href };
   btn.click();
-  // Confirm: the composer empties once Claude has taken the message.
+  // Confirm: the composer empties once the site has taken the message.
   await waitFor(() => !composerText(q<HTMLElement>(SELECTORS.composer)).trim(), 10000).catch(() => {
     throw new Error(withSiteError(`${site.label} did not accept the message`));
+  });
+  // An empty composer alone is not proof: a sign-in wall empties it too (ChatGPT logged out, 2026-12). The message
+  // went out when it shows in the conversation, an answer starts, or the page moved to the new conversation.
+  await waitFor(() => users() > before.users || answers() > before.answers || location.href !== before.url, 15000).catch(() => {
+    throw new Error(withSiteError(`${site.label} did not take the message. Are you signed in? Open the ${site.label} tab to check`));
   });
 }
 
