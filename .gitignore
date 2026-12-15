@@ -27,6 +27,10 @@ limenn-prepared/
 
 # Local test protocol (not exported)
 testing/
+# Test personas (local only): scripts, results and generated fixtures
+testing/personas/
+testing/personas/results/
+testing/personas/fixtures/
 
 # PII datasets and benchmark tooling: local only, never commit
 pii-data/
