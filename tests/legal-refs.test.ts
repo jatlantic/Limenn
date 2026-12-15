@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hasFixture } from './fixtures';
 import { isPublicTerm } from '../src/pii/public-terms';
 import { detectIds } from '../src/pii/structured';
 
@@ -79,7 +80,7 @@ describe('health terms in any grammatical form', () => {
 });
 
 describe('PDF form fields and comments', () => {
-  it('are read with the page, so they are cleaned and not lost', async () => {
+  it.skipIf(!hasFixture('lawyer/vollmacht.pdf'))('are read with the page, so they are cleaned and not lost', async () => {
     const { readFileSync } = await import('node:fs');
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const { extractText } = await import('../src/docvault/extract');

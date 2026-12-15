@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
+import { hasFixture } from './fixtures';
 import { emlText, extractText, htmlText, rtfText } from '../src/docvault/extract';
 import { composeMessage } from '../src/shared/compose';
 import type { JobState } from '../src/shared/jobs';
@@ -126,7 +127,7 @@ describe('PDFs that cannot be read say why', () => {
     expect(pdfProblem('a.pdf', { name: 'InvalidPDFException', message: 'Invalid PDF structure.' })).toContain('damaged');
     expect(pdfProblem('a.pdf', { message: 'boom' })).toBe('a.pdf could not be read (boom).');
   });
-  it('a cut-off PDF fails with that reason', async () => {
+  it.skipIf(!hasFixture('sample_contract.pdf'))('a cut-off PDF fails with that reason', async () => {
     const { readFileSync } = await import('node:fs');
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const whole = new Uint8Array(readFileSync('fixtures/sample_contract.pdf'));

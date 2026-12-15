@@ -16,6 +16,7 @@
 
 ## Detection
 
+- Test documents (`fixtures/`), the testing agent (`test-agent/`) and the personas (`testing/`) are local only, never in git. A test that needs a fixture skips without it (`tests/fixtures.ts`).
 - A detection miss is fixed by cause and class, not by one more specific rule; add the example to `training/misses.jsonl`.
 
 ## Design system

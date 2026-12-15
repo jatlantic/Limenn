@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { hasFixture } from './fixtures';
 import { redact } from '../src/pii/pipeline';
 import { DEFAULT_SETTINGS } from '../src/pii/types';
 import { Vault } from '../src/pii/vault';
@@ -34,9 +35,11 @@ describe('german letter addresses', () => {
   });
 });
 
-describe('fixture: rent-deposit letter (rules only)', () => {
-  const expected = JSON.parse(readFileSync(new URL('../fixtures/expected.json', import.meta.url), 'utf8'))['rent_letter.txt'];
-  const text = readFileSync(new URL('../fixtures/rent_letter.txt', import.meta.url), 'utf8');
+const letter = hasFixture('expected.json', 'rent_letter.txt');
+describe.skipIf(!letter)('fixture: rent-deposit letter (rules only)', () => {
+  // A skipped describe still runs its body, so the files are only read when they are there.
+  const expected = letter ? JSON.parse(readFileSync(new URL('../fixtures/expected.json', import.meta.url), 'utf8'))['rent_letter.txt'] : undefined;
+  const text = letter ? readFileSync(new URL('../fixtures/rent_letter.txt', import.meta.url), 'utf8') : '';
   it('removes every must-redact value, keeps the amounts, and labels no street as a person', async () => {
     const r = await redact(text, { settings: { ...DEFAULT_SETTINGS, enableNer: false, enableJev: false }, vault: new Vault() });
     expect(expected.mustRedact.filter((v: string) => r.clean.includes(v))).toEqual([]);

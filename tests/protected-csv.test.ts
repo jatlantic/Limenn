@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CSV_COLUMNS, parseCsvRows, parseRulesCsv, sampleCsv } from '../src/pii/custom';
+import { hasFixture } from './fixtures';
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, '..', 'fixtures', name), 'utf8');
 
@@ -20,7 +21,7 @@ describe('protected list CSV', () => {
     ]);
   });
 
-  it('reads a file saved by Excel and drops what it cannot use', () => {
+  it.skipIf(!hasFixture('protected-import-excel.csv'))('reads a file saved by Excel and drops what it cannot use', () => {
     const rules = parseRulesCsv(fixture('protected-import-excel.csv'))!;
     expect(rules.map((r) => [r.kind, r.value, r.type])).toEqual([
       ['words', 'Projekt Falke', 'ORG'],

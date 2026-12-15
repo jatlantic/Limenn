@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { hasFixture } from './fixtures';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { decodePDFRawStream, PDFDocument, PDFRawStream, StandardFonts } from 'pdf-lib';
 import { restorePdf, restoreText, textToPdf } from '../src/office/restore-pdf';
@@ -73,7 +74,7 @@ describe('PDF made by the AI → the same PDF with real values', () => {
     return out;
   };
 
-  it('keeps the font, the place and the right edge, and leaves no placeholder in the file', async () => {
+  it.skipIf(!hasFixture('ai-report.pdf'))('keeps the font, the place and the right edge, and leaves no placeholder in the file', async () => {
     // Made with reportlab, like the PDFs ChatGPT makes: embedded Verdana with only the letters used (no ü), a table.
     const ai = new Uint8Array(readFileSync('fixtures/ai-report.pdf'));
     const w = new Vault();
