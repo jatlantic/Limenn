@@ -24,10 +24,10 @@ export function composeMessage(job: JobState, opts: { inline?: boolean } = {}): 
   const preamble = job.unprotected ? '' : `${PREAMBLE}\n\n`;
   if (opts.inline && files.length) {
     const docs = files.map((f) => `<document name="${f.name.replace(/\.redacted\.\w+$/, '')}">\n${f.content}\n</document>`).join('\n\n');
-    const body = prompt?.clean || 'Please review the document(s) below.';
+    const body = (job.context ?? '') + (prompt?.clean || 'Please review the document(s) below.');
     return { text: `${preamble}${body}\n\n${docs}`, files: [] };
   }
-  const body = prompt?.clean || 'Please review the attached document(s).';
+  const body = (job.context ?? '') + (prompt?.clean || 'Please review the attached document(s).');
   return { text: `${preamble}${body}`, files };
 }
 

@@ -88,6 +88,9 @@ export interface Settings {
   allowList: string[];
   /** Keep the placeholder mapping across browser restarts (stored locally, never sent anywhere). */
   persistMapping: boolean;
+  /** Keep chats (and chat projects) after the browser closes: encrypted in this browser's storage, with the mapping
+   *  they need. Off: chats live only for the browser session. */
+  keepChats: boolean;
   /** 'none': amounts stay (the AI can calculate); 'context': only amounts next to salary/rent/debt… words; 'all': every money amount. */
   financialPolicy: 'none' | 'context' | 'all';
   /** Thresholds for combining a token model with a span model (see ensemble.ts); optional overrides. */
@@ -114,6 +117,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enableJev: true,
   allowList: ['Claude', 'Anthropic', 'ChatGPT', 'OpenAI'],
   persistMapping: false,
+  keepChats: false,
   financialPolicy: 'none',
   nextGen: 'vault',
   docVault: false,

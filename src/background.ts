@@ -178,7 +178,8 @@ async function runJob(job: JobState, input: JobInput, displayPrompt = input.prom
     allow: [...((session[ALLOW_KEY] as string[]) ?? []), ...settings.allowList],
     rules: await loadProtected(),
   });
-  await saveVault(new Vault(res.vault), settings.persistMapping);
+  // Kept chats need their placeholders to show real values after a restart.
+  await saveVault(new Vault(res.vault), settings.persistMapping || settings.keepChats);
   if (IS_FIREFOX) notifyVaultChanged();
   publish(res.job);
   await recordHistory(res.job, displayPrompt, [...input.files.map((f) => f.name), ...(input.vaultDocs ?? []).map((d) => d.name)]).catch(() => {});
@@ -257,14 +258,18 @@ async function contentReady(tabId: number, timeout = 30000) {
 }
 
 /** The workspace's chat tab for a site: reused for follow-ups, opened in the background when missing. */
-async function workspaceTab(site: SiteAdapter['id'], newChat: boolean, windowId?: number): Promise<number> {
+async function workspaceTab(site: SiteAdapter['id'], newChat: boolean, windowId?: number, chatUrl?: string): Promise<number> {
   const tabs = ((await chrome.storage.session.get(WS_TABS_KEY))[WS_TABS_KEY] ?? {}) as Record<string, number>;
   let tab = tabs[site] != null ? await chrome.tabs.get(tabs[site]).catch(() => undefined) : undefined;
   if (tab?.url && pickAdapter(tab.url)?.id !== site) tab = undefined;
-  if (!tab) tab = await chrome.tabs.create({ url: NEW_CHAT_URL[site], active: false, windowId });
+  // Continue this chat's own conversation on the site: only an https address of that same site is accepted.
+  const resume = !newChat && chatUrl && /^https:\/\//.test(chatUrl) && pickAdapter(chatUrl)?.id === site ? chatUrl : undefined;
+  const moved = !!resume && tab?.url !== resume;
+  if (!tab) tab = await chrome.tabs.create({ url: resume ?? NEW_CHAT_URL[site], active: false, windowId });
   else if (newChat) await chrome.tabs.update(tab.id!, { url: NEW_CHAT_URL[site] });
+  else if (moved) await chrome.tabs.update(tab.id!, { url: resume });
   await chrome.storage.session.set({ [WS_TABS_KEY]: { ...tabs, [site]: tab.id } });
-  if (newChat || tab.status !== 'complete') await new Promise((res) => setTimeout(res, 1500));
+  if (newChat || moved || tab.status !== 'complete') await new Promise((res) => setTimeout(res, 1500));
   await contentReady(tab.id!);
   return tab.id!;
 }
@@ -285,9 +290,9 @@ async function cleanedJob(jobId: string): Promise<JobState | undefined> {
 /** Tell the workspace what the send is doing right now (shown under the message). */
 const wsStep = (jobId: string, step: string) => chrome.runtime.sendMessage({ type: 'limenn:ws-step', jobId, step }).catch(() => {});
 
-async function workspaceSend(msg: { input?: JobInput; reuseInput?: boolean; skipGuard?: boolean; review?: boolean; site: SiteAdapter['id']; newChat?: boolean; jobId: string; displayPrompt?: string; unprotected?: boolean }, windowId?: number, workspaceTabId?: number): Promise<JobState> {
+async function workspaceSend(msg: { input?: JobInput; reuseInput?: boolean; skipGuard?: boolean; review?: boolean; site: SiteAdapter['id']; newChat?: boolean; chatUrl?: string; jobId: string; displayPrompt?: string; unprotected?: boolean }, windowId?: number, workspaceTabId?: number): Promise<JobState> {
   const input = msg.reuseInput ? await storedInput(msg.jobId) : msg.input!;
-  const tabId = await workspaceTab(msg.site, !!msg.newChat, windowId);
+  const tabId = await workspaceTab(msg.site, !!msg.newChat, windowId, typeof msg.chatUrl === 'string' ? msg.chatUrl : undefined);
   const job: JobState = {
     id: msg.jobId,
     tabId,

@@ -4,6 +4,10 @@
 import { customEntities, deriveShape, ENTITY_TYPES, guessType, makeRule, normalizeValue, type ProtectedRule, validateShape } from '../pii/custom';
 import type { EntityType } from '../pii/types';
 import { addProtected, removeProtected } from './storage';
+import { TYPE_INFO } from './policy';
+
+/** Readable category names ("Companies and organisations") for the category menu. */
+const TYPE_LABEL = new Map<string, string>(TYPE_INFO.map((t) => [t.type, t.label]));
 
 export interface ProtectOptions {
   /** Elements inside `root` whose words can be clicked. */
@@ -72,7 +76,7 @@ export function attachProtect(root: HTMLElement, opts: ProtectOptions) {
     const target = (ev.target as HTMLElement).closest<HTMLElement>(opts.selector);
     if (!target || !root.contains(target)) return;
     // Highlights, buttons and links keep their own click behaviour.
-    if ((ev.target as HTMLElement).closest('button, a, input, select, [data-value]')) return;
+    if ((ev.target as HTMLElement).closest('button, a, input, select, [data-value], mark')) return;
     const text = target.textContent ?? '';
     let span: [number, number] | undefined;
     const sel = document.getSelection();
@@ -108,7 +112,7 @@ function open(target: HTMLElement, text: string, first: [number, number], x: num
       <button class="lp-grow" data-dir="1" title="Add the word after">›</button>
       <button class="lp-x" aria-label="Close" title="Close">×</button>
     </div>
-    <label class="lp-type">protect as <select>${ENTITY_TYPES.map((t) => `<option>${t}</option>`).join('')}</select></label>
+    <label class="lp-type">category <select>${ENTITY_TYPES.map((t) => `<option value="${t}">${esc(TYPE_LABEL.get(t) ?? t)}</option>`).join('')}</select></label>
     <button class="btn primary sm lp-words" title="Replace exactly these words in every message and file from now on (any upper/lower case)"></button>
     <div class="lp-shape" hidden>
       <span class="lp-or">or everything shaped like</span>

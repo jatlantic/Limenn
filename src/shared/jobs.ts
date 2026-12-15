@@ -15,6 +15,9 @@ export interface JobFile {
 export interface JobInput {
   prompt: string;
   files: JobFile[];
+  /** Earlier turns, already cleaned (workspace, when an assistant hasn't seen them): sent in front of the cleaned
+   *  prompt without being cleaned again. */
+  context?: string;
   /** Prepared Document Vault docs (by id) — redacted from cache, no model run at send time. */
   vaultDocs?: { id: string; name: string }[];
 }
@@ -53,6 +56,8 @@ export interface JobState {
   error?: string;
   /** Protection was switched off: text and documents went out unchanged. */
   unprotected?: boolean;
+  /** Already-cleaned earlier turns that go in front of the prompt (JobInput.context). */
+  context?: string;
   /** Claude's reply with the original values filled back in (display only, never sent anywhere). */
   answer?: { text: string; raw?: string; done: boolean };
 }

@@ -58,6 +58,7 @@ async function run(req: EngineRun): Promise<EngineResult> {
     items.push({ id: `vault-${d.id}`, kind: 'file', name: d.name, original: '', clean: '', entities: [], warnings: [], steps: emptySteps() }),
   );
   job.items = items;
+  job.context = req.input.context; // already cleaned: goes in front of the cleaned prompt as it is
   broadcast(job);
 
   // Only load BERT if something actually needs detection (vault docs are already prepared).

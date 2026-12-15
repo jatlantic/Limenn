@@ -4,7 +4,8 @@
 // so far along, as cleaned text only.
 import { IS_MAC_APP } from '../shared/platform';
 import { macUi } from '../host/mac';
-import type { SiteAdapter } from '../content/adapters';
+import { NEW_CHAT_URL, type SiteAdapter } from '../content/adapters';
+import { seal, unseal, unsealRemove } from '../shared/sealed';
 import { DOCVAULT_KEY, type DocVaultState, emptyDocVault, HISTORY_KEY, type HistoryEntry, type JobFile, type JobState, JOBS_KEY, WS_TABS_KEY } from '../shared/jobs';
 import { logoSvg } from '../shared/logo';
 import { SETTINGS_KEY } from '../shared/messages';
@@ -73,9 +74,23 @@ interface Thread {
   /** Turn ids each assistant's chat has already seen; the rest is sent along as context. */
   seenBy: Partial<Record<Site, string[]>>;
   newChat: Partial<Record<Site, boolean>>;
+  /** Each assistant's own conversation for this chat (its address), so reopening the chat continues there instead of
+   *  starting a new one that needs the whole conversation again. */
+  siteUrl?: Partial<Record<Site, string>>;
   /** The chat's title on the site ("Water recovery analysis"), so both can be found under the same name. */
   title?: string;
+  /** The chat project it is filed under, if any. */
+  project?: string;
 }
+/** A chat project: a named group of chats in the sidebar. */
+interface ChatProject {
+  id: string;
+  name: string;
+}
+/** This session's projects (chrome.storage.session); kept with the chats when "Keep chats" is on. */
+const CHAT_PROJECTS_KEY = 'limenn.wsProjects';
+let chatProjects: ChatProject[] = [];
+const projectName = (s: unknown) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, 60) : '');
 
 const THREAD_KEY = 'limenn.wsThread';
 /** Earlier conversations of this session (chrome.storage.session: gone when the browser closes). */
@@ -110,8 +125,39 @@ let busy = false;
 
 const save = () => {
   if (!$('history').hidden || IS_MAC_APP) renderHistory();
-  return chrome.storage.session.set({ [THREAD_KEY]: thread, [ARCHIVE_KEY]: archive }).catch(() => {});
+  keepSoon();
+  return chrome.storage.session.set({ [THREAD_KEY]: thread, [ARCHIVE_KEY]: archive, [CHAT_PROJECTS_KEY]: chatProjects }).catch(() => {});
 };
+
+// ---------- kept chats (Settings: "Keep chats in this browser") ----------
+// Stored encrypted (src/shared/sealed.ts) and rewritten whole, so writes are batched: at most one per second, and
+// right away when the page goes to the background.
+const KEPT_CHATS_KEY = 'limenn.keptChats';
+// Off until the kept chats are loaded, so an early save cannot overwrite them.
+let keepChats = false;
+let keepTimer: number | undefined;
+function keepNow() {
+  clearTimeout(keepTimer);
+  keepTimer = undefined;
+  if (keepChats) void seal(KEPT_CHATS_KEY, { thread, archive, projects: chatProjects }).catch(() => {});
+}
+function keepSoon() {
+  if (keepChats && keepTimer === undefined) keepTimer = window.setTimeout(keepNow, 1000);
+}
+document.addEventListener('visibilitychange', () => document.hidden && keepTimer !== undefined && keepNow());
+function setKeepChats(on: boolean) {
+  if (on === keepChats) return;
+  keepChats = on;
+  historyNote();
+  if (on) keepNow();
+  else void unsealRemove(KEPT_CHATS_KEY, true); // off: nothing of the chats stays on disk
+}
+function historyNote() {
+  if (IS_MAC_APP) return;
+  $('history-note').textContent = keepChats
+    ? 'Chats are kept, encrypted, in this browser (Settings: Keep chats in this browser).'
+    : "Chats live only in this browser's memory and are deleted when the browser closes.";
+}
 
 function toast(msg: string, error = false) {
   const t = $('toast');
@@ -309,10 +355,13 @@ async function send() {
       jobId: turn.id,
       site,
       newChat,
+      chatUrl: newChat ? undefined : thread.siteUrl?.[site],
       displayPrompt: prompt,
       unprotected,
       review: reviewFirst,
-      input: { prompt: context + prompt, files: jf, vaultDocs: sending.picked },
+      // The context is already cleaned (earlier cleaned messages and answers with placeholders): it goes along as it
+      // is, only the new message is cleaned.
+      input: { prompt, context: context || undefined, files: jf, vaultDocs: sending.picked },
     });
     if (!res?.ok) throw new Error(res?.error ?? 'Could not send');
     applyResult(turn, res.job, !!context);
@@ -338,14 +387,11 @@ const suggestHtml = (t: Turn) =>
 function applyResult(turn: Turn, job: JobState, hadContext: boolean) {
   const p = job.items.find((i) => i.kind === 'prompt');
   turn.hadContext = hadContext;
-  // Show only the new message, not the context block sent along with it.
-  turn.clean = p ? (hadContext ? p.clean.slice(p.clean.indexOf('---\n\n') + 5) : p.clean) : '';
+  // The context goes along separately (JobInput.context), so the cleaned prompt is the new message only.
+  turn.clean = p?.clean ?? '';
   turn.protectedCount = job.items.reduce((a, i) => a + i.entities.length, 0);
   if (p && !job.unprotected) {
-    const from = hadContext ? p.original.indexOf('---\n\n') + 5 : 0;
-    turn.suggest = nameNeighbours(p.original, p.entities, 3)
-      .filter((w) => p.original.indexOf(w, from) >= from)
-      .map((text) => ({ text }));
+    turn.suggest = nameNeighbours(p.original, p.entities, 3).map((text) => ({ text }));
   }
   turn.status = job.status === 'sent' ? 'sent' : job.status === 'error' ? 'error' : 'cleaned';
   turn.error = job.error;
@@ -418,6 +464,14 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   }
   const turn = thread.turns.find((t) => t.id === (msg.job?.id ?? msg.jobId));
   if (!turn) return false;
+  // The answer comes from this chat's conversation on the site: remember its address to continue there later.
+  if (msg.type === 'limenn:answer') {
+    const url = conversationUrl(turn.site, sender.tab?.url);
+    if (url && thread.siteUrl?.[turn.site] !== url) {
+      thread.siteUrl = { ...thread.siteUrl, [turn.site]: url };
+      save();
+    }
+  }
   if (msg.type === 'limenn:job' && turn.status === 'running') {
     const items = (msg.job as JobState).items;
     const running = items.flatMap((i) => Object.entries(i.steps).filter(([, s]) => s.status === 'running').map(([k, s]) => `${i.name.toLowerCase()} · ${s.info ?? k}`));
@@ -476,14 +530,15 @@ document.querySelectorAll<HTMLButtonElement>('.sites button').forEach((b) =>
     $('prompt').focus();
   }),
 );
-function newChat() {
+function newChat(project?: string) {
   archiveCurrent();
   thread = freshThread(thread.site, true);
+  if (project && chatProjects.some((p) => p.id === project)) thread.project = project;
   save();
   render();
   $('prompt').focus();
 }
-$('new-chat').addEventListener('click', newChat);
+$('new-chat').addEventListener('click', () => newChat());
 // Protection mode (off · review · protect): the same setting as the Limenn bar and the side panel.
 let mode: Mode = 'protect';
 $('mode-slot').outerHTML = modeSwitchHtml();
@@ -498,16 +553,16 @@ $('open-site').addEventListener('click', () => chrome.runtime.sendMessage({ type
 // ---------- history (this browser session only) ----------
 
 function archiveCurrent() {
-  if (!thread.turns.length) return;
+  if (!thread.turns.length && !thread.project) return;
   archive = [...archive.filter((t) => t.id !== thread.id), thread].slice(-50);
 }
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-/** This session's chats, the open one first, then the others newest first. */
+/** This session's chats, the open one first, then the others newest first. An empty chat filed in a project stays. */
 function chatItems() {
   return [thread, ...archive.slice().reverse()]
-    .filter((t, i) => i === 0 || t.turns.length)
+    .filter((t, i) => i === 0 || t.turns.length || t.project)
     .map((t) => {
       const first = t.turns[0];
       const title = t.title || (first ? first.prompt || first.files.join(', ') || '(document only)' : 'New chat');
@@ -529,14 +584,34 @@ function publishChats() {
 /** Left sidebar, like ChatGPT: New chat on top, then this session's chats (newest first). */
 function renderHistory() {
   if (IS_MAC_APP) return publishChats();
-  $('history-list').innerHTML = chatItems()
-    .map(({ t, title, meta }) => {
-      const pick = t.turns.length
-        ? `<input type="checkbox" data-select="${t.id}" aria-label="Select this chat" title="Select to delete"${selected.has(t.id) ? ' checked' : ''} />`
-        : '';
-      return `<li>${pick}<button data-thread="${t.id}" class="${t.id === thread.id ? 'current' : ''}" title="${t.id === thread.id ? 'This chat' : 'Open this chat'}"><span class="q">${esc(title)}</span><span class="meta">${esc(meta)}</span></button></li>`;
-    })
-    .join('');
+  const items = chatItems();
+  const row = ({ t, title, meta }: ReturnType<typeof chatItems>[number]) => {
+    const pick = t.turns.length
+      ? `<input type="checkbox" data-select="${t.id}" aria-label="Select this chat" title="Select to delete"${selected.has(t.id) ? ' checked' : ''} />`
+      : '';
+    return `<li class="chat" draggable="true" data-chat="${t.id}">${pick}<button data-thread="${t.id}" class="${t.id === thread.id ? 'current' : ''}" title="${t.id === thread.id ? 'This chat' : 'Open this chat'} · drag it onto a project to file it"><span class="q">${esc(title)}</span><span class="meta">${esc(meta)}</span></button></li>`;
+  };
+  const known = new Set(chatProjects.map((p) => p.id));
+  const loose = items.filter((i) => !i.t.project || !known.has(i.t.project));
+  const naming = projectNaming ? `<li class="proj-new"><input id="proj-name" maxlength="60" placeholder="Project name, then Enter" aria-label="Name of the new project" /></li>` : '';
+  $('history-list').innerHTML =
+    naming +
+    chatProjects
+      .map((p) => {
+        const chats = items.filter((i) => i.t.project === p.id);
+        return `<li class="proj" data-drop="${p.id}"><div class="proj-head"><span class="proj-name" data-rename="${p.id}" title="Double-click to rename">${esc(p.name)}</span><span class="meta">${chats.length}</span><button class="proj-btn" data-proj-new="${p.id}" title="New chat in this project" aria-label="New chat in ${esc(p.name)}">+</button><button class="proj-btn" data-proj-del="${p.id}" title="Delete this project (its chats stay)" aria-label="Delete project ${esc(p.name)}">×</button></div><ol class="proj-chats">${chats.map(row).join('')}</ol></li>`;
+      })
+      .join('') +
+    (chatProjects.length ? `<li class="proj loose" data-drop=""><div class="proj-head"><span class="mono">chats</span></div><ol class="proj-chats">${loose.map(row).join('')}</ol></li>` : loose.map(row).join(''));
+  if (projectNaming) {
+    const input = $<HTMLInputElement>('proj-name');
+    input.focus();
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') void newProject(projectName(input.value));
+      else if (e.key === 'Escape') (projectNaming = false), renderHistory();
+    });
+    input.addEventListener('blur', () => projectNaming && ((projectNaming = false), renderHistory()));
+  }
   updateClear();
 }
 
@@ -587,18 +662,132 @@ $('history-list').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>('[data-thread]')?.dataset.thread;
   if (id) openChat(id);
 });
+/** A chat reopened (from the list, or after a restart): assistants with a remembered conversation continue it, with
+ *  what they have seen; the others start fresh and get the conversation so far as cleaned context. */
+function reopened(t: Thread): Thread {
+  const has = (s: Site) => !!t.siteUrl?.[s];
+  return {
+    ...t,
+    seenBy: Object.fromEntries(ALL_SITES.filter(has).map((s) => [s, t.seenBy?.[s] ?? []])),
+    newChat: Object.fromEntries(ALL_SITES.map((s) => [s, !has(s)])),
+  };
+}
+
+/** A conversation's own address on the site (https, not the site's start page). */
+function conversationUrl(site: Site, url: string | undefined): string | undefined {
+  if (!url || url === NEW_CHAT_URL[site]) return undefined;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && u.pathname.length > 1 ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function openChat(id: string) {
   const found = archive.find((t) => t.id === id);
   if (!found || id === thread.id) return;
-  // Reopen it: continuing starts fresh chats that receive the conversation so far as cleaned context.
   archiveCurrent();
-  thread = { ...found, seenBy: {}, newChat: Object.fromEntries(ALL_SITES.map((s) => [s, true])) };
+  thread = reopened(found);
   archive = archive.filter((t) => t.id !== found.id);
   save();
   render().then(scrollDown);
   if (!WIDE.matches && !IS_MAC_APP) setHistoryOpen(false);
 }
 $('history-clear').addEventListener('click', () => deleteChats(selected.size ? [...selected] : null));
+
+// ---------- chat projects ----------
+
+let projectNaming = false;
+$('new-project').addEventListener('click', () => {
+  projectNaming = true;
+  renderHistory();
+});
+/** Every chat, open or archived, that `f` changes; then saved and shown. */
+function eachChat(f: (t: Thread) => void) {
+  f(thread);
+  archive.forEach(f);
+  save();
+  renderHistory();
+}
+function moveChat(id: string, project?: string) {
+  const to = project && chatProjects.some((p) => p.id === project) ? project : undefined;
+  eachChat((t) => {
+    if (t.id === id) t.project = to;
+  });
+}
+async function newProject(name: string) {
+  projectNaming = false;
+  if (!name) return renderHistory();
+  if (chatProjects.length >= 50) return toast('At most 50 projects.', true);
+  chatProjects = [...chatProjects, { id: crypto.randomUUID(), name }];
+  save();
+}
+function renameProject(id: string, name: string) {
+  if (name) chatProjects = chatProjects.map((p) => (p.id === id ? { ...p, name } : p));
+  save();
+}
+/** The project goes; its chats stay, outside any project. */
+function deleteProject(id: string) {
+  chatProjects = chatProjects.filter((p) => p.id !== id);
+  eachChat((t) => {
+    if (t.project === id) t.project = undefined;
+  });
+}
+$('history-list').addEventListener('click', (e) => {
+  const el = e.target as HTMLElement;
+  const add = el.closest<HTMLElement>('[data-proj-new]')?.dataset.projNew;
+  const del = el.closest<HTMLElement>('[data-proj-del]')?.dataset.projDel;
+  if (add) newChat(add);
+  else if (del) deleteProject(del);
+});
+$('history-list').addEventListener('dblclick', (e) => {
+  const span = (e.target as HTMLElement).closest<HTMLElement>('[data-rename]');
+  if (!span) return;
+  const id = span.dataset.rename!;
+  const input = Object.assign(document.createElement('input'), { value: span.textContent ?? '', maxLength: 60, className: 'proj-rename' });
+  input.setAttribute('aria-label', 'Project name');
+  span.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    if (keep) renameProject(id, projectName(input.value));
+    else renderHistory();
+  };
+  input.addEventListener('keydown', (k) => (k.key === 'Enter' ? finish(true) : k.key === 'Escape' && finish(false)));
+  input.addEventListener('blur', () => finish(true));
+});
+// Drag a chat onto a project (or onto "chats" to take it out of one).
+const CHAT_DRAG = 'application/x-limenn-chat';
+$('history-list').addEventListener('dragstart', (e) => {
+  const id = (e.target as HTMLElement).closest<HTMLElement>('[data-chat]')?.dataset.chat;
+  if (!id || !e.dataTransfer) return;
+  e.dataTransfer.setData(CHAT_DRAG, id);
+  e.dataTransfer.effectAllowed = 'move';
+});
+const dropTarget = (e: DragEvent) => (e.dataTransfer?.types.includes(CHAT_DRAG) ? (e.target as HTMLElement).closest<HTMLElement>('[data-drop]') : null);
+$('history-list').addEventListener('dragover', (e) => {
+  const t = dropTarget(e);
+  document.querySelectorAll('.history-list .drop-on').forEach((n) => n !== t && n.classList.remove('drop-on'));
+  if (!t) return;
+  e.preventDefault();
+  e.dataTransfer!.dropEffect = 'move';
+  t.classList.add('drop-on');
+});
+$('history-list').addEventListener('dragleave', (e) => {
+  if (!(e.relatedTarget instanceof Node) || !$('history-list').contains(e.relatedTarget)) document.querySelectorAll('.history-list .drop-on').forEach((n) => n.classList.remove('drop-on'));
+});
+$('history-list').addEventListener('drop', (e) => {
+  const t = dropTarget(e);
+  if (!t) return;
+  // Handled here: not a file drop for the message box.
+  e.preventDefault();
+  e.stopPropagation();
+  moveChat(e.dataTransfer!.getData(CHAT_DRAG), t.dataset.drop || undefined);
+});
 /** Deletes these chats, or every chat of the session (null). */
 async function deleteChats(ids: string[] | null) {
   const n = ids?.length ?? 0;
@@ -754,9 +943,9 @@ $('vault-pick').addEventListener('click', (e) => {
   renderChips();
   renderVaultPick();
 });
-// Click a word in your message (or in what the AI saw) to protect it, or everything shaped like it, from now on.
+// Click a word in your message, in what the AI saw or in an answer to protect it (or everything shaped like it) from now on.
 attachProtect($('thread'), {
-  selector: '.msg.you .text, pre.clean',
+  selector: '.msg.you .text, pre.clean, .msg.ai .text',
   onAdded: (rule, target) => {
     const turn = thread.turns.find((t) => t.id === target.closest<HTMLElement>('.turn')?.dataset.id);
     if (turn?.status === 'cleaned') return 'Saved. It applies when you press “clean again & send”.';
@@ -897,12 +1086,22 @@ chrome.storage.local.onChanged.addListener((c) => {
     if (!$('vault-pick').hidden) renderVaultPick();
   }
 });
-chrome.storage.session.get([THREAD_KEY, ARCHIVE_KEY]).then((r) => {
-  const saved = r[THREAD_KEY] as Thread | undefined;
+Promise.all([chrome.storage.session.get([THREAD_KEY, ARCHIVE_KEY, CHAT_PROJECTS_KEY]), loadSettings()]).then(async ([r, settings]) => {
+  const keep = !IS_MAC_APP && !!settings.keepChats;
+  if (!keep) void unsealRemove(KEPT_CHATS_KEY, true);
+  // This session's chats; after a browser restart (session empty) the kept ones.
+  const kept = keep && !r[THREAD_KEY] ? await unseal<{ thread?: Thread; archive?: Thread[]; projects?: ChatProject[] }>(KEPT_CHATS_KEY) : undefined;
+  const saved = (r[THREAD_KEY] as Thread | undefined) ?? kept?.thread;
   if (saved?.id) thread = saved; // threads from before history existed are dropped
-  archive = (r[ARCHIVE_KEY] as Thread[] | undefined) ?? [];
+  archive = (r[THREAD_KEY] ? (r[ARCHIVE_KEY] as Thread[] | undefined) : kept?.archive) ?? [];
+  const projects = (r[CHAT_PROJECTS_KEY] as ChatProject[] | undefined) ?? kept?.projects;
+  chatProjects = Array.isArray(projects) ? projects.filter((p) => typeof p?.id === 'string' && !!projectName(p.name)).map((p) => ({ id: p.id, name: projectName(p.name) })) : [];
+  // Kept chats reopen where each assistant's conversation is (see reopened).
+  if (!r[THREAD_KEY] && kept?.thread) thread = reopened(thread);
   // A turn that was still running when the tab was closed won't finish.
   thread.turns.forEach((t) => t.status === 'running' && Object.assign(t, { status: 'error', error: 'Interrupted' }));
+  keepChats = keep; // from here on, changes are kept
+  historyNote();
   render();
   renderHistory();
   chrome.storage.session.get(HISTORY_KEY).then((h) => adoptBarTurns((h[HISTORY_KEY] ?? []) as HistoryEntry[]));
@@ -915,7 +1114,12 @@ const showVaultButton = (on: boolean) => {
   if (!on) $('vault-pick').hidden = true;
 };
 loadSettings().then((s) => showVaultButton(s.docVault));
-chrome.storage.local.onChanged.addListener((c) => c[SETTINGS_KEY] && showVaultButton(!!(c[SETTINGS_KEY].newValue as Settings | undefined)?.docVault));
+chrome.storage.local.onChanged.addListener((c) => {
+  if (!c[SETTINGS_KEY]) return;
+  const s = c[SETTINGS_KEY].newValue as Settings | undefined;
+  showVaultButton(!!s?.docVault);
+  setKeepChats(!IS_MAC_APP && !!s?.keepChats);
+});
 
 // Footer: license and feedback open the matching section in settings.
 for (const [id, section] of [['ws-license', 'license'], ['ws-feedback', 'feedback']] as const) {

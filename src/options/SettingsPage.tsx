@@ -463,6 +463,12 @@ function GeneralSections() {
         </Grid>
         <Grid columns={{ minWidth: 300, max: 2 }} gap={4}>
             <Switch
+              label="Keep chats in this browser"
+              description="Chats, chat projects and their answers stay after the browser closes, encrypted in this browser's storage, with the placeholders they need. Off: chats are deleted when the browser closes."
+              value={s.keepChats}
+              onChange={set('keepChats')}
+            />
+            <Switch
               label="Remember the placeholder vault after a restart"
               description="Off: the vault lives only for this session; older answers then keep their placeholders."
               value={s.persistMapping}

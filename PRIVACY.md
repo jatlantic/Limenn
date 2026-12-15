@@ -13,8 +13,9 @@ limenn ("the extension") removes personal data from what you type or attach on c
 | Data | What happens to it | Where it stays |
 | --- | --- | --- |
 | Text you type into the limenn bar or the workspace, and files you attach (PDF, Word, Excel, PowerPoint, e-mail, images, scans) | Documents are read on your computer, scans with on-device text recognition. Personal data is detected by rules and machine-learning models bundled with the extension, then replaced with placeholders such as `[PERSON-1]`. | Only in your browser's memory while it is being processed |
+| Kept chats (optional, *Keep chats in this browser* in Settings, off by default): the workspace's chats with your messages and the answers, chat project names, and the address of each chat's conversation on the chat site | Lets you reopen a chat after the browser was closed and continue the same conversation on the site | `chrome.storage.local` on your computer, encrypted (AES-GCM, written at most once per second). The key is made on your computer and kept in the same browser storage, never synced or sent: this keeps the chats out of plain sight in the browser's files, not away from someone who can use your browser profile. While it is on, the placeholder mapping is kept too (below), so kept chats show real values. Switching it off deletes the kept chats and the key. |
 | The session history (what you asked, when, on which site) | Shown in the workspace's *history* panel | `chrome.storage.session`: browser memory only, deleted when the browser closes, or earlier with *clear history now* |
-| The placeholder mapping (e.g. `[PERSON-1]` → the real name) | Used to show real values in the chat site's answers | `chrome.storage.session`, deleted when the browser closes. You can turn on *Remember the placeholder vault* in Settings to keep it in `chrome.storage.local` on your computer. |
+| The placeholder mapping (e.g. `[PERSON-1]` → the real name) | Used to show real values in the chat site's answers | `chrome.storage.session`, deleted when the browser closes. You can turn on *Remember the placeholder vault* (or *Keep chats in this browser*) in Settings to keep it in `chrome.storage.local` on your computer. |
 | Settings and your "never redact" list | Used to configure detection | `chrome.storage.local` on your computer |
 | Your protected words and patterns | Always replaced in your text and files | `chrome.storage.local` on your computer. *Export list* in Settings saves them to a file of your choice; that file contains the terms themselves, so keep it private. |
 | Document vault folder (optional) | If you link a folder, the extension reads the documents in it, keeps its prepared results in `.limenn/` and writes cleaned copies to `limenn-prepared/` in that folder | Your local disk, plus a copy of the prepared results in the browser's local storage. Chrome asks for your permission to access the folder. |
@@ -49,6 +50,7 @@ None. Use of data complies with the Chrome Web Store User Data Policy, including
 - Remove the extension to delete all of its stored settings and mappings.
 - Prepared document vault files are in the folder you linked (`.limenn/` and `limenn-prepared/`). Delete them there.
 - The session history disappears when the browser closes, or immediately with *clear history now*.
+- Kept chats: delete them in the workspace sidebar (*clear all chats*, or tick chats and delete them), or switch off *Keep chats in this browser* to delete all of them and their key.
 
 ## Children
 
