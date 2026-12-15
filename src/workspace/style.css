@@ -174,10 +174,10 @@ body.mac-app .ws-top .brand { display: none; }
 .text .math .katex { font-size: 1.08em; }
 
 /* Chat projects in the sidebar: a named group, chats dragged onto it */
-.history .new-project { justify-self: start; }
+.history .new-project { align-self: flex-start; }
 .history-list li.proj { display: block; }
 .history-list .proj-head { display: flex; align-items: center; gap: 6px; padding: 6px 4px 2px 10px; }
-.history-list .proj-head .mono, .history-list .proj-name { font: 400 10.5px/1.4 var(--mono); color: var(--accent); text-transform: lowercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; cursor: default; }
+.history-list .proj-head .mono, .history-list .proj-name { font: 400 10.5px/1.4 var(--mono); color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; cursor: default; }
 .history-list .proj-btn { width: auto; display: inline; padding: 0 4px; color: var(--muted); font: 13px/1 var(--sans); }
 .history-list .proj-btn:hover { color: var(--accent); background: none; }
 .history-list .proj-chats { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
