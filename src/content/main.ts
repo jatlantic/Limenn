@@ -10,7 +10,9 @@ import type { JobState } from '../shared/jobs';
 import { PLACEHOLDER_RE, placeholderId, type VaultData } from '../pii/vault';
 import { pickAdapter } from './adapters';
 import { mountOverlay } from './overlay';
-import { type ANode, captureTree } from '../shared/answer-format';
+import { type ANode, captureTree, treePlain } from '../shared/answer-format';
+
+const FORMULA = '.katex, mjx-container, math';
 import { b64, fetchOutput, findOutputs, outputSelector } from './outputs';
 import { IS_MAC_APP } from '../shared/platform';
 
@@ -353,7 +355,8 @@ function answerBlocks(el: HTMLElement): ANode[] {
 function answerText(el: HTMLElement): string {
   const bodies = answerBodies(el);
   // No markdown body yet = the model is still thinking; report nothing instead of the thinking summary.
-  return bodies.map((b) => b.innerText).join('\n\n').trim();
+  // A drawn formula reads as garbage (every symbol twice): answers with formulas give them as LaTeX instead.
+  return bodies.map((b) => (b.querySelector(FORMULA) ? treePlain(captureTree(b)) : b.innerText)).join('\n\n').trim();
 }
 
 function lastAnswer(): ContentResponse {

@@ -27,6 +27,7 @@ const expect = (name, got, want) => JSON.stringify([...got].sort()) !== JSON.str
 expect('permissions', manifest.permissions, firefox ? ['storage', 'alarms'] : ['sidePanel', 'storage', 'offscreen', 'alarms']);
 expect('host_permissions', manifest.host_permissions, ['https://chatgpt.com/*', 'https://chat.openai.com/*', 'https://claude.ai/*', 'https://grok.com/*']);
 if (!/connect-src 'self'/.test(manifest.content_security_policy?.extension_pages ?? '')) problems.push('CSP must restrict connect-src');
+if (!/font-src 'self' data:;/.test(manifest.content_security_policy?.extension_pages ?? '')) problems.push('CSP must restrict font-src to the bundled fonts (KaTeX)');
 if (firefox && (!manifest.browser_specific_settings?.gecko?.id || manifest.background?.service_worker || !manifest.sidebar_action)) problems.push('Firefox manifest needs gecko id, background.scripts and sidebar_action');
 if (manifest.version !== JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version) problems.push('manifest and package.json versions differ');
 

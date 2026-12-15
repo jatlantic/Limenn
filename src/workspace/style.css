@@ -168,3 +168,7 @@ body.off .box-row .hint { color: var(--red); }
 body.mac-app #history-btn, body.mac-app #history, body.mac-app #details-btn { display: none; }
 /* …and the brand sits in the window's own header, so the page doesn't repeat it. */
 body.mac-app .ws-top .brand { display: none; }
+
+/* Formulas drawn with the bundled KaTeX (src/shared/math.ts) */
+.text .math.display { display: block; overflow-x: auto; overflow-y: hidden; margin: 0.6em 0; }
+.text .math .katex { font-size: 1.08em; }

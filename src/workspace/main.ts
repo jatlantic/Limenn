@@ -19,7 +19,8 @@ import { RISK_LABEL, riskContext } from '../pii/guard';
 import { attachProtect } from '../shared/protect-popover';
 import { openSettingsAt } from '../shared/contact';
 import { ICON } from '../shared/icons';
-import { type ANode, renderTree, textHtml, treeHtml } from '../shared/answer-format';
+import { type ANode, renderTree, splitMath, textHtml, treeHtml } from '../shared/answer-format';
+import { drawMath, mathToHtml, mathToMathml, restoreTex } from '../shared/math';
 import { bindModeSwitch, type Mode, modeSwitchHtml, sendLabel } from '../shared/mode';
 import { restoreProblem, saveB64 } from '../content/outputs';
 import { nameNeighbours } from '../pii/filters';
@@ -128,14 +129,22 @@ async function answerHtml(turn: Turn): Promise<string> {
   if (!turn.raw) return esc(turn.answer ?? '');
   const vault = await loadVault();
   let html = '';
-  let pos = 0;
-  for (const m of turn.raw.matchAll(new RegExp(PLACEHOLDER_RE.source, 'g'))) {
-    const real = vault.lookup(placeholderId(m[1]))?.value;
-    html += esc(turn.raw.slice(pos, m.index));
-    html += real ? `<mark title="${esc(m[0])}">${esc(real)}</mark>` : esc(m[0]);
-    pos = m.index! + m[0].length;
+  // Formulas written as text ($$…$$, \[…\], \(…\)) are drawn; the rest is text with restored values marked.
+  for (const piece of splitMath(turn.raw)) {
+    if (typeof piece !== 'string') {
+      html += mathToHtml(piece.tex, piece.display, vault);
+      continue;
+    }
+    let pos = 0;
+    for (const m of piece.matchAll(new RegExp(PLACEHOLDER_RE.source, 'g'))) {
+      const real = vault.lookup(placeholderId(m[1]))?.value;
+      html += esc(piece.slice(pos, m.index));
+      html += real ? `<mark title="${esc(m[0])}">${esc(real)}</mark>` : esc(m[0]);
+      pos = m.index! + m[0].length;
+    }
+    html += esc(piece.slice(pos));
   }
-  return html + esc(turn.raw.slice(pos));
+  return html;
 }
 
 const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -227,9 +236,14 @@ async function render() {
       }
       if (pos < s.length) into.appendChild(document.createTextNode(s.slice(pos)));
     };
+    // Formulas: captured ones are math nodes; ones the site left as text are found in the leaves (not in code).
+    const leafMath = (s: string, into: Node) => {
+      if (into.nodeName === 'PRE' || into.nodeName === 'CODE') return leaf(s, into);
+      for (const p of splitMath(s)) typeof p === 'string' ? leaf(p, into) : drawMath(p.tex, p.display, into, vault);
+    };
     for (const t of structured) {
       const box = document.querySelector(`[data-answer="${t.id}"]`);
-      if (box) renderTree(t.blocks!, box, leaf);
+      if (box) renderTree(t.blocks!, box, leafMath, (tex, display, into) => drawMath(tex, display, into, vault));
     }
   }
 }
@@ -804,9 +818,9 @@ $('thread').addEventListener('click', async (e) => {
     const text = real ? restoredText(turn) : Promise.resolve(turn.raw ?? turn.answer ?? '');
     const html = (async () => {
       if (!turn.blocks?.length) return textHtml(await text);
-      if (!real) return treeHtml(turn.blocks);
+      if (!real) return treeHtml(turn.blocks, undefined, mathToMathml);
       const vault = await loadVault();
-      return treeHtml(turn.blocks, (s) => s.replace(new RegExp(PLACEHOLDER_RE.source, 'g'), (m, id) => vault.lookup(placeholderId(id))?.value ?? m));
+      return treeHtml(turn.blocks, (s) => s.replace(new RegExp(PLACEHOLDER_RE.source, 'g'), (m, id) => vault.lookup(placeholderId(id))?.value ?? m), (tex, d) => mathToMathml(restoreTex(tex, vault), d));
     })();
     try {
       await navigator.clipboard.write([
