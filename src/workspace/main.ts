@@ -11,7 +11,8 @@ import { SETTINGS_KEY } from '../shared/messages';
 import { addProtected, loadSettings, loadVault } from '../shared/storage';
 import type { Settings } from '../pii/types';
 import { PLACEHOLDER_RE, placeholderId } from '../pii/vault';
-import { SUPPORTED_EXT } from '../docvault/types';
+import { isSupported, SUPPORTED_EXT } from '../docvault/types';
+import { droppedFiles } from '../shared/dropped-files';
 import { hasKnownPlaceholders, isOfficeFile, restoreOfficeFile } from '../office/restore';
 import { customEntities, guessType, makeRule } from '../pii/custom';
 import { RISK_LABEL, riskContext } from '../pii/guard';
@@ -53,6 +54,8 @@ interface Turn {
   blocks?: ANode[];
   /** The chat site's own error shown while waiting for the answer ("You've reached your limit…"). */
   siteError?: string;
+  /** Attached files that could not be read, with the reason ("… is password-protected. …"). */
+  fileErrors?: string[];
   done?: boolean;
   error?: string;
 }
@@ -195,6 +198,7 @@ async function render() {
       return `<article class="turn" data-id="${t.id}">
         <div class="msg you"><div class="who">you${t.viaBar ? ` · in the limenn bar on ${LABEL[t.site]}` : ''}</div><div class="text" title="Click a word to protect it from now on">${t.prompt ? esc(t.prompt) : '<span class="muted">(no message, document only)</span>'}</div>${t.files.length ? `<div class="files">${t.files.map((f) => `<span>${esc(f)}</span>`).join('')}</div>` : ''}</div>
         ${status}
+        ${(t.fileErrors ?? []).map((m) => `<div class="status error"><span class="dot"></span>${esc(m)}</div>`).join('')}
         <pre class="clean" data-clean="${t.id}" title="Click a word that should not have been sent to protect it from now on" hidden>${esc(t.clean ?? '')}</pre>
         ${ai}
       </article>`;
@@ -331,6 +335,7 @@ function applyResult(turn: Turn, job: JobState, hadContext: boolean) {
   }
   turn.status = job.status === 'sent' ? 'sent' : job.status === 'error' ? 'error' : 'cleaned';
   turn.error = job.error;
+  turn.fileErrors = job.items.flatMap((i) => (i.kind === 'file' && i.steps.extract?.status === 'error' ? [i.steps.extract.info ?? `${i.name} could not be read.`] : []));
   turn.review = undefined;
   if (turn.status === 'cleaned') {
     turn.review = job.items
@@ -653,7 +658,11 @@ $<HTMLInputElement>('files').addEventListener('change', async (e) => {
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', async (e) => {
   e.preventDefault();
-  await addFiles([...(e.dataTransfer?.files ?? [])]);
+  if (!e.dataTransfer) return;
+  // A dropped folder adds its supported files (subfolders too).
+  const { files, truncated } = await droppedFiles(e.dataTransfer, isSupported);
+  if (truncated) toast('That folder is large: only its first 500 entries were looked at.', true);
+  await addFiles(files);
 });
 
 /** Attached or dropped files. A Word/Excel/PowerPoint file with this conversation's placeholders is the AI's work coming back: restore it instead of attaching it. */

@@ -9,6 +9,28 @@ const MIN_PAGE_CHARS = 30;
  */
 const READ_AHEAD = 4;
 
+/** Form-field values ("Name: Anna Meier") and comments ("Comment (Lea Imhof): …") of one page, skipping values the
+ *  page text already shows. */
+export function annotationLines(annots: any[], pageText: string): string[] {
+  const out: string[] = [];
+  for (const a of annots) {
+    if (a.subtype === 'Widget') {
+      const raw = Array.isArray(a.fieldValue) ? a.fieldValue.join(', ') : a.fieldValue;
+      const value = typeof raw === 'string' ? raw.trim() : '';
+      // Checkboxes and radio buttons carry "Off"/"Yes"/export names, not text.
+      if (!value || a.checkBox || a.radioButton || pageText.includes(value)) continue;
+      const label = String(a.alternativeText || a.fieldName || '').trim();
+      out.push(label ? `${label}: ${value}` : value);
+    } else {
+      const text = String(a.contentsObj?.str ?? '').trim();
+      if (!text || pageText.includes(text)) continue;
+      const who = String(a.titleObj?.str ?? '').trim();
+      out.push(`Comment${who ? ` (${who})` : ''}: ${text}`);
+    }
+  }
+  return out;
+}
+
 /**
  * Extract plain text from a PDF with pdf.js, one line per text row, pages separated by a marker.
  * Scanned pages (no usable text layer) are read with `ocrPage` when given, so mixed PDFs work too.
@@ -52,6 +74,10 @@ export async function extractPdfText(
       }
       if (line) lines.push(line);
       let body = lines.join('\n').replace(/[ \t]+\n/g, '\n');
+      // Form fields and comments aren't in the page text, so a filled-in form arrived empty and comments were lost.
+      // Added after the page as "label: value" lines, so they are cleaned like everything else.
+      const extra = annotationLines(await page.getAnnotations({ intent: 'display' }).catch(() => []), body);
+      if (extra.length) body += (body ? '\n' : '') + extra.join('\n');
       if (body.replace(/\s/g, '').length < MIN_PAGE_CHARS && opts.ocrPage) {
         opts.onProgress?.((i - 1) / doc.numPages, `reading page ${i}/${doc.numPages} (OCR)`);
         const ocr = await opts.ocrPage(page, (f) => opts.onProgress?.((i - 1 + f) / doc.numPages, `reading page ${i}/${doc.numPages} (OCR)`));

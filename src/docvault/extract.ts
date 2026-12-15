@@ -459,12 +459,21 @@ export function emlText(raw: string): string {
   return [...lines, '', text.trim()].join('\n');
 }
 
+/** pdf.js errors in plain words, so the Vault and the chat say why a PDF can't be read. */
+export function pdfProblem(name: string, err: { name?: string; message?: string }): string {
+  if (err.name === 'PasswordException' || /password/i.test(err.message ?? '')) return `${name} is password-protected. Save a copy without the password and add that.`;
+  if (err.name === 'InvalidPDFException' || /Invalid PDF|Missing PDF|bad XRef/i.test(err.message ?? '')) return `${name} is damaged or not a real PDF. Save it again as PDF and add that.`;
+  return `${name} could not be read (${err.message ?? 'unknown error'}).`;
+}
+
 /** Plain text of a document. Throws for files that have no readable text. */
 export async function extractText(name: string, bytes: Uint8Array, deps: ExtractDeps, onProgress?: ExtractProgress): Promise<{ text: string; meta: string }> {
   const e = ext(name);
   if (e === '.pdf') {
-    const { text, pages, empty, ocrPages } = await extractPdfText(bytes, deps.pdfjs, { ocrPage: deps.ocrPage, onProgress });
-    if (empty) throw new Error(deps.ocrPage ? `${name}: no readable text found, even with OCR.` : `${name} has no text layer (scanned PDF?). OCR is only available in the browser extension.`);
+    const { text, pages, empty, ocrPages } = await extractPdfText(bytes, deps.pdfjs, { ocrPage: deps.ocrPage, onProgress }).catch((err: Error) => {
+      throw new Error(pdfProblem(name, err));
+    });
+    if (empty) throw new Error(deps.ocrPage ? `${name}: no readable text found, even with text recognition (OCR).` : `${name} has no text layer (scanned PDF?). OCR is only available in the browser extension.`);
     const meta = `${pages} page${pages > 1 ? 's' : ''}${ocrPages ? ` · ${ocrPages} read by OCR` : ''}`;
     return { text, meta };
   }

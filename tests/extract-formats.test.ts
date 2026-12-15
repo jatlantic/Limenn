@@ -118,3 +118,18 @@ describe('placeholders split by a streaming page', () => {
     for (const s of ['24.04.2026', 'January 2026', '3 March', '2026-03-01', 'May 2026', 'today']) expect(isDateLike(s)).toBe(true);
   });
 });
+
+describe('PDFs that cannot be read say why', () => {
+  it('password, damaged, other', async () => {
+    const { pdfProblem } = await import('../src/docvault/extract');
+    expect(pdfProblem('a.pdf', { name: 'PasswordException', message: 'No password given' })).toBe('a.pdf is password-protected. Save a copy without the password and add that.');
+    expect(pdfProblem('a.pdf', { name: 'InvalidPDFException', message: 'Invalid PDF structure.' })).toContain('damaged');
+    expect(pdfProblem('a.pdf', { message: 'boom' })).toBe('a.pdf could not be read (boom).');
+  });
+  it('a cut-off PDF fails with that reason', async () => {
+    const { readFileSync } = await import('node:fs');
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const whole = new Uint8Array(readFileSync('fixtures/sample_contract.pdf'));
+    await expect(extractText('cut.pdf', whole.slice(0, 3000), { pdfjs })).rejects.toThrow('damaged');
+  });
+});

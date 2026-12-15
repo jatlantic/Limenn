@@ -6,7 +6,8 @@ import { logoSvg } from '../shared/logo';
 import { SETTINGS_KEY } from '../shared/messages';
 import { loadSettings } from '../shared/storage';
 import type { Settings } from '../pii/types';
-import { SUPPORTED_EXT } from '../docvault/types';
+import { isSupported, SUPPORTED_EXT } from '../docvault/types';
+import { droppedFiles } from '../shared/dropped-files';
 import type { SiteAdapter } from './adapters';
 import css from './overlay.css';
 import controls from '../shared/controls.css';
@@ -498,8 +499,12 @@ export function mountOverlay(site: SiteAdapter, deliver: Deliver, pressSend: Cli
     e.preventDefault();
     e.stopPropagation();
     shell.classList.remove('drag');
-    files.push(...(e.dataTransfer?.files ?? []));
-    renderChips();
+    if (!e.dataTransfer) return;
+    // A dropped folder adds its supported files (subfolders too), as in the workspace.
+    void droppedFiles(e.dataTransfer, isSupported).then(({ files: dropped }) => {
+      files.push(...dropped);
+      renderChips();
+    });
   });
   vaultBtn.addEventListener('click', () => setVaultOpen(vaultPop.hidden !== false));
   // The document vault is a beta feature: its button shows only when switched on in Settings.

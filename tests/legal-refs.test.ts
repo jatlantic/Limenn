@@ -79,7 +79,7 @@ describe('health terms in any grammatical form', () => {
 });
 
 describe('PDF form fields and comments', () => {
-  it.skip('are read with the page, so they are cleaned and not lost', async () => { // enabled with PDF annotation reading (next step)
+  it('are read with the page, so they are cleaned and not lost', async () => {
     const { readFileSync } = await import('node:fs');
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const { extractText } = await import('../src/docvault/extract');

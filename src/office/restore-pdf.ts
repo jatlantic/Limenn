@@ -1,10 +1,11 @@
-// A PDF the AI made only holds placeholders, baked in with subset fonts, so its text can't be edited in place.
-// "Paint" instead: keep the original page exactly (tables, colours, charts), cover each line of text that holds a
-// placeholder with a box in that spot's background colour, and write the line again with the real values on top.
-// The covered placeholders stay underneath (they are what the AI already had); the visible text is the user's data.
+// A PDF the AI made only holds placeholders. The real values are written into its own text (src/pdf/replace.ts): the
+// placeholders leave the file, the values get the document's font, size and colour, and paragraphs wrap again, so the
+// copy reads like a document written with them. Text that can't be changed that way (unusual fonts, text as drawings)
+// is painted over instead: a box in that spot's background colour, the line again on top.
 // If the original can't be opened for writing (encrypted), fall back to a simple text-only copy.
 import { type PDFFont, PDFDocument, type PDFPage, popGraphicsState, pushGraphicsState, rgb, setCharacterSqueeze, StandardFonts } from 'pdf-lib';
 import { extractPdfText } from '../pdf/extract';
+import { replaceText } from '../pdf/replace';
 import { placeholderId, PLACEHOLDER_RE } from '../pii/vault';
 import { limennName, type Lookup, type RestoreResult, restoreFileName } from './restore';
 
@@ -110,13 +111,13 @@ interface Item {
   fontName: string;
 }
 
-const FONT_FOR = { regular: StandardFonts.Helvetica, bold: StandardFonts.HelveticaBold, italic: StandardFonts.HelveticaOblique, boldItalic: StandardFonts.HelveticaBoldOblique, serif: StandardFonts.TimesRoman, serifBold: StandardFonts.TimesRomanBold, serifItalic: StandardFonts.TimesRomanItalic, serifBoldItalic: StandardFonts.TimesRomanBoldItalic, mono: StandardFonts.Courier, monoBold: StandardFonts.CourierBold } as const;
+const FONT_FOR = { regular: StandardFonts.Helvetica, bold: StandardFonts.HelveticaBold, italic: StandardFonts.HelveticaOblique, monoItalic: StandardFonts.CourierOblique, monoBoldItalic: StandardFonts.CourierBoldOblique, boldItalic: StandardFonts.HelveticaBoldOblique, serif: StandardFonts.TimesRoman, serifBold: StandardFonts.TimesRomanBold, serifItalic: StandardFonts.TimesRomanItalic, serifBoldItalic: StandardFonts.TimesRomanBoldItalic, mono: StandardFonts.Courier, monoBold: StandardFonts.CourierBold } as const;
 /** The closest standard font to the original's, from pdf.js's font flags and family ("Arial Bold" → Helvetica-Bold). */
 function styleOf(f: { bold?: boolean; black?: boolean; italic?: boolean; name?: string; family?: string }): keyof typeof FONT_FOR {
   const n = `${f.name ?? ''} ${f.family ?? ''}`;
   const bold = !!f.bold || !!f.black || /bold|black|heavy|semibold|demi/i.test(n);
   const italic = !!f.italic || /italic|oblique/i.test(n);
-  if (/courier|mono|consol|menlo/i.test(n)) return bold ? 'monoBold' : 'mono';
+  if (/courier|mono|consol|menlo/i.test(n)) return bold && italic ? 'monoBoldItalic' : bold ? 'monoBold' : italic ? 'monoItalic' : 'mono';
   if (/times|serif(?!.*sans)|georgia|garamond|cambria|minion|palatino|book ?antiqua/i.test(n) && !/sans/i.test(n)) return bold && italic ? 'serifBoldItalic' : bold ? 'serifBold' : italic ? 'serifItalic' : 'serif';
   return bold && italic ? 'boldItalic' : bold ? 'bold' : italic ? 'italic' : 'regular';
 }
@@ -140,7 +141,7 @@ function joinSplitPlaceholders(items: Item[]): Item[] {
   return out;
 }
 
-/** Paint the real values over every line of text that holds a known placeholder. Returns null if it can't. */
+/** The same PDF with the real values in its text. Returns null if it can't be opened for writing. */
 // biome-ignore lint: pdf.js document type
 async function paintPdf(bytes: Uint8Array, lookup: Lookup, pdfjs: any): Promise<{ bytes: Uint8Array; restored: number; unknown: string[] } | null> {
   let out: PDFDocument;
@@ -149,7 +150,6 @@ async function paintPdf(bytes: Uint8Array, lookup: Lookup, pdfjs: any): Promise<
   } catch {
     return null; // encrypted or broken: the caller makes a simple copy instead
   }
-  const doc = await pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, verbosity: 0 }).promise;
   const fonts = new Map<string, PDFFont>();
   const fontOf = async (style: keyof typeof FONT_FOR) => {
     let f = fonts.get(style);
@@ -157,13 +157,18 @@ async function paintPdf(bytes: Uint8Array, lookup: Lookup, pdfjs: any): Promise<
     return f;
   };
   const safe = fontSafe(await fontOf('regular'));
-  let restored = 0;
   const unknown = new Set<string>();
-  // The document's title and subject may hold placeholders too (shown in the viewer's title bar).
-  for (const [get, set] of [[() => out.getTitle(), (v: string) => out.setTitle(v)], [() => out.getSubject(), (v: string) => out.setSubject(v)]] as const) {
-    const v = get();
-    if (v && new RegExp(PLACEHOLDER_RE.source).test(v)) set(restoreText(v, lookup).text);
-  }
+  let restored = await replaceText(out, {
+    pattern: PLACEHOLDER_RE,
+    value: (m) => {
+      const t = restoreText(m, lookup);
+      return t.restored ? t.text : null;
+    },
+    fallback: async (base) => ({ font: await fontOf(styleOf({ name: base })), safe }),
+    standard: async (f) => fontOf((Object.keys(FONT_FOR) as (keyof typeof FONT_FOR)[]).find((k) => FONT_FOR[k] === f) ?? 'regular'),
+  });
+  // What is still there: unknown placeholders, and text that could only be painted over.
+  const doc = await pdfjs.getDocument({ data: await out.save(), isEvalSupported: false, verbosity: 0 }).promise;
   try {
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
