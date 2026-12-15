@@ -76,7 +76,14 @@ const E = '(?![\\p{L}\\p{N}])';
 const byLength = (xs: string[]) => [...new Set(xs)].sort((a, b) => b.length - a.length).map(esc);
 
 const DOSE = String.raw`(?:\s?\d+(?:[.,]\d+)?\s?(?:mg|µg|mcg|g|ml|IE|I\.E\.|IU|E)(?:\/\w+)?(?:\s?(?:1-0-1|1-0-0|0-0-1|1-1-1|\d+x\s?(?:täglich|daily|par jour|al giorno)))?)?`;
-const TERM_RE = new RegExp(`${B}(?:${byLength(CONDITIONS).join('|')})${E}|${B}(?:${byLength(MEDICATIONS).join('|')})${E}${DOSE}`, 'giu');
+// Conditions in any common grammatical form, not only as listed: German genitive and plural ("Bandscheibenvorfalls",
+// "Depressionen", "Krebses"), English plural ("migraines"). Short terms take only -s/-es, so verbs that merely start
+// like one ("suchten" from "Sucht") stay.
+const INFLECT_LONG = '(?:s|es|e|en|n|er|ern)?';
+const INFLECT_SHORT = '(?:s|es)?';
+const LONG = byLength(CONDITIONS.filter((c) => c.length >= 6));
+const SHORT = byLength(CONDITIONS.filter((c) => c.length < 6));
+const TERM_RE = new RegExp(`${B}(?:${LONG.join('|')})${INFLECT_LONG}${E}|${B}(?:${SHORT.join('|')})${INFLECT_SHORT}${E}|${B}(?:${byLength(MEDICATIONS).join('|')})${E}${DOSE}`, 'giu');
 
 // Unknown drug name + dose: "Quviviq 50 mg", "escitalopram 10 mg"
 const DRUG_DOSE = /(?<![\p{L}\p{N}])[A-Za-zäöüé][a-zäöüé]{4,}(?:[- ][A-Za-z][a-z]+)?\s?\d+(?:[.,]\d+)?\s?(?:mg|µg|mcg|IE|IU)(?![\p{L}])/gu;

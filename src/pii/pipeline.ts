@@ -6,7 +6,7 @@ import type { Classifier, ClassifierResult, Entity, EntityType, RuleInfo, Settin
 import { combineModels, DEFAULT_ENSEMBLE } from './ensemble';
 import { extendsNameByLowercaseWords, passesLowercaseNameGate, passesLowercasePlaceGate, passesProperNounGate, retypeByShape } from './filters';
 import { detectKnown, type KnownValue } from './gazetteer';
-import { isGenericPhrase, isProductLike, isPublicTerm } from './public-terms';
+import { authoritySpans, isGenericPhrase, isProductLike, isPublicTerm } from './public-terms';
 import { Vault } from './vault';
 
 /** Allow-list comparison ignores case and trailing punctuation ("Claude." == "claude"). */
@@ -263,6 +263,10 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
   const regexHits = [...detectRegex(text, { financialPolicy: settings.financialPolicy }), ...(opts.known?.length ? detectKnown(text, opts.known) : [])].filter(notAllowed);
   emit({ stage: 'regex', status: 'done', count: regexHits.length, ms: since() });
 
+  // A place the model finds inside a court or prosecutor's name ("Staatsanwaltschaft Winterthur/Unterland") is part of
+  // a public body's name. Only places: a person named next to a court stays protected.
+  const bodies = authoritySpans(text);
+  const isPub = (e: Entity) => isPublic(e) || ((e.source === 'ner' || e.source === 'jev') && e.type === 'LOCATION' && bodies.some(([s, en]) => e.start >= s && e.end <= en));
   let nerAccepted: Entity[] = [];
   let nerLow: Entity[] = [];
   // Model hits pass the allow list, the public-term filter and the proper-noun gate (roles, pronouns…).
@@ -270,7 +274,7 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
   // Numbers need a digit: the span model sometimes labels the words "customer account" as an account number.
   const NUMBER_TYPES = ['ID_NUMBER', 'IBAN', 'CREDIT_CARD', 'PHONE', 'NATIONAL_ID', 'POSTAL_CODE', 'CASE_REF', 'VEHICLE_PLATE', 'IP'];
   const keepModelHit = (e: Entity) =>
-    notAllowed(e) && !isPublic(e) && passesProperNounGate(e, text) && (e.type !== 'DATE' || isDateLike(e.text)) && (e.type !== 'FINANCIAL' || (settings.financialPolicy !== 'none' && /\d/.test(e.text))) && (!NUMBER_TYPES.includes(e.type) || /\d/.test(e.text)) && hasTypeShape(e);
+    notAllowed(e) && !isPub(e) && passesProperNounGate(e, text) && (e.type !== 'DATE' || isDateLike(e.text)) && (e.type !== 'FINANCIAL' || (settings.financialPolicy !== 'none' && /\d/.test(e.text))) && (!NUMBER_TYPES.includes(e.type) || /\d/.test(e.text)) && hasTypeShape(e);
   const ens = { ...DEFAULT_ENSEMBLE, tokenHigh: settings.nerThreshold, ...settings.ensemble };
   const useToken = settings.enableNer && !!opts.ner;
   if (useToken || opts.spanNer) {
@@ -287,7 +291,7 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
     if (useToken && text.length <= LOWERCASE_PASS_MAX && /(?<![\p{L}\p{N}])\p{Ll}{2,}/u.test(text)) {
       const caps = (await detectNer(capitalizeLowercaseWords(text), opts.ner!))
         .map((e) => trimEntity(text, { ...e, text: text.slice(e.start, e.end) }))
-        .filter((e) => (e.type === 'PERSON' || e.type === 'LOCATION') && notAllowed(e) && !isPublic(e));
+        .filter((e) => (e.type === 'PERSON' || e.type === 'LOCATION') && notAllowed(e) && !isPub(e));
       // Half-lowercase names ("steve Eismann"): the cased pass finds only "Eismann"; take the whole name.
       for (const w of caps) {
         if (w.type !== 'PERSON' || w.score < 0.95) continue;
@@ -335,7 +339,7 @@ export async function detect(text: string, opts: Omit<RedactOptions, 'vault'>): 
       emit({ stage: 'jev', status: 'start', candidates: cands.length });
       try {
         jev = await opts.classify(cands, settings);
-        merged = mergeEntities([...merged, ...jev.entities.filter((e) => !isPublic(e))]);
+        merged = mergeEntities([...merged, ...jev.entities.filter((e) => !isPub(e))]);
         emit({ stage: 'jev', status: 'done', count: jev.entities.length, candidates: cands.length, ms: since(), info: jev.costUsd ? `$${jev.costUsd.toFixed(5)}` : undefined });
       } catch (err) {
         warnings.push(`Jev stage failed, continuing without it: ${(err as Error).message}`);

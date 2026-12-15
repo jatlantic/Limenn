@@ -121,6 +121,14 @@ const COURT_REFS: RegExp[] = [
   /(?<![\p{L}\p{N}])\d[A-Z]_\d{1,5}\/(?:19|20)\d{2}(?![\p{N}])/gu,
   /(?<![\p{L}\p{N}])(?:[A-Z]{1,3}\.)?(?:19|20)\d{2}\.\d{1,5}(?:\.[A-Z0-9]{1,4})?(?![\p{N}.])(?=[^\n]{0,40}(?:Urteil|arrêt|sentenza|Entscheid|décision|decisione|Verfahren|procédure|procedura|Dossier|dossier))/gu,
 ];
+// Case numbers by shape, without a label: an office code, a year and a sequence number joined by . / or -, in either
+// order. One rule for the whole class rather than one per court: "ST.2025.4471" (Zürich prosecutor), "PS/2025/118",
+// "PE-2024-3318", CCMA "WECT14582-26", "GAJB 2231-25". Standards and codes (ISO-2025-1, COVID-2020-19) are excluded.
+const CASE_SHAPE = [
+  /(?<![\p{L}\p{N}./-])[A-Z]{1,5}[./-](?:19|20)\d{2}[./-]\d{2,6}(?![\p{L}\p{N}]|[./-]\d)/gu,
+  /(?<![\p{L}\p{N}./-])[A-Z]{2,5}[ ]?\d{3,6}[-/](?:\d{2}|(?:19|20)\d{2})(?![\p{L}\p{N}]|[./-]\d)/gu,
+];
+const CASE_SHAPE_STOP = /^(?:ISO|EN|DIN|IEC|COVID|SARS|CVE|RFC|ART|CHE|UID|AHV|AVS|SR|RS|BGE|ATF|DTF|ECLI|BBL|FF|AS|RO|CHF|EUR|USD|ZAR)\b/;
 const PLURAL_NOS = /(?<![\p{L}])(?:nos|Nos|Nrn|n°s)\.?[ \t]*\d{2,6}(?:\/\d{2,4})?(?:[ \t]*(?:,|and|und|et|e)[ \t]*\d{2,6}(?:\/\d{2,4})?)+/gu;
 
 // Health card numbers (20 digits, 807…); GLN (13 digits, 76…); ZSR numbers (letter + 6 digits); VIN-like frame
@@ -145,6 +153,10 @@ export function detectIds(text: string): Entity[] {
   for (const re of COURT_REFS) {
     re.lastIndex = 0;
     for (const m of text.matchAll(re)) out.push(e(text, m.index!, m.index! + m[0].length, 'ID_NUMBER', 0.9));
+  }
+  for (const re of CASE_SHAPE) {
+    re.lastIndex = 0;
+    for (const m of text.matchAll(re)) if (!CASE_SHAPE_STOP.test(m[0]) && !isCase(m.index!, m.index! + m[0].length)) out.push(e(text, m.index!, m.index! + m[0].length, 'CASE_REF'));
   }
   PLURAL_NOS.lastIndex = 0;
   for (const m of text.matchAll(PLURAL_NOS)) {
@@ -311,9 +323,9 @@ const ORG_RES = [
   // Company by legal form: "Favre Immobilier SA", "Limmat Consulting GmbH", "Seeland Property AG", "Jura Services Sàrl"
   // "Brunner & Keller Treuhand AG", "Meier und Partner GmbH": partners joined by &/und/and/et belong to the name.
   new RegExp(`${NB}(?:\\p{Lu}[\\p{L}&'’.-]*(?:[ ](?:&|\\+|und|and|et|e)[ ]|[ ])){1,4}(?:AG|GmbH|SA|Sàrl|SARL|Sagl|SAGL|Ltd\\.?|LLC|Inc\\.|KG|S\\.A\\.|S\\.p\\.A\\.|Genossenschaft|Stiftung|Fondation|Fondazione)${NA}`, 'gu'),
-  // South African / English legal forms: "Blue Crane Painters CC", "Sandstone Property Partners (Pty) Ltd",
+  // South African / English / Afrikaans legal forms: "Blue Crane Painters CC", "Du Toit Boerdery (Edms) Bpk", "Kruger & Le Roux Ingelyf", "Sandstone Property Partners (Pty) Ltd",
   // "Smith Ndlovu Attorneys", "Ubuntu Housing NPC", "Mabuza Family Trust", "SMITH NDLOVU INC."
-  new RegExp(`${NB}(?:\\p{Lu}[\\p{L}&'’.-]*(?:[ ](?:&|and)[ ]|[ ])){1,5}(?:\\(Pty\\)[ ]Ltd\\.?|Pty[ ]Ltd\\.?|\\(Pty\\)|\\(RF\\)[ ]NPC|CC|NPC|Inc\\.?|INC\\.?|Incorporated|Attorneys|ATTORNEYS|Limited|Ltd\\.?|LTD\\.?|Trust|TRUST)${NA}`, 'gu'),
+  new RegExp(`${NB}(?:\\p{Lu}[\\p{L}&'’.-]*(?:[ ](?:&|and)[ ]|[ ])){1,5}(?:\\(Pty\\)[ ]Ltd\\.?|Pty[ ]Ltd\\.?|\\(Pty\\)|\\(RF\\)[ ]NPC|CC|NPC|Inc\\.?|INC\\.?|Incorporated|Attorneys|ATTORNEYS|Limited|Ltd\\.?|LTD\\.?|Trust|TRUST|\\((?:Edms|EDMS)\\)[ ](?:Bpk|BPK)\\.?|Ingelyf|INGELYF|Prokureurs|PROKUREURS)${NA}`, 'gu'),
   // Companies by context, also without a legal form: the name right before its registration or VAT number
   // ("Blue Crane Painters · Reg 2014/130186/23"), or after "represented by", "c/o", "on behalf of", "trading as".
   new RegExp(`${NB}${COMPANY_NAME}(?=[ ]*[·,|–-]?[ ]*(?:Reg(?:istration)?\\.?(?:[ ]No\\.?|[ ]number)?|VAT(?:[ ]No\\.?)?|CK|CIPC)[ \\t:]*(?:No\\.?[ ]*)?\\d)`, 'gu'),
@@ -540,6 +552,10 @@ export const STRUCTURED_CATALOG: RuleInfo[] = [
   ...many('court-ref', 'detect', 'ID_NUMBER', [
     ['Swiss Federal Court number', ['4A_123/2020', '6B_1234/2019'], COURT_REFS[0]],
     ['Cantonal court/procedure number with a court word within 40 characters', ['2024.123 Urteil vom 3. Mai'], COURT_REFS[1]],
+  ]),
+  ...many('case-shape', 'detect', 'CASE_REF', [
+    ['Case number by shape: office code, year and sequence number joined by . / or -', ['ST.2025.4471', 'PS/2025/118', 'PE-2024-3318'], CASE_SHAPE[0]],
+    ['Case number by shape: office code and sequence number, then the year', ['WECT14582-26', 'GAJB 2231-25'], CASE_SHAPE[1]],
   ]),
   { id: 'plural-nos', group: 'detect', type: 'ID_NUMBER', file: S, definition: 'Several application numbers after nos./Nrn.; each number is masked', examples: ['nos. 511 and 513', 'Nrn. 3201/19, 3202/19'], re: PLURAL_NOS },
   ...many('swiss-id', 'detect', 'ID_NUMBER', [

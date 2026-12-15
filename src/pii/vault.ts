@@ -100,7 +100,7 @@ export class Vault {
    * mentions without "CC" / "(Pty) Ltd" are recognised as the same company and restored exactly as written.
    */
   private registerShortName(ph: string, value: string) {
-    const short = value.trim().replace(/[ \t]+(?:\(Pty\)[ \t]Ltd\.?|Pty[ \t]Ltd\.?|\(Pty\)|\(RF\)[ \t]NPC|CC|NPC|Inc\.?|Incorporated|Ltd\.?|Limited|GmbH|AG|SA|Sàrl|LLC)$/i, '');
+    const short = value.trim().replace(/[ \t]+(?:\(Pty\)[ \t]Ltd\.?|\(Edms\)[ \t]Bpk\.?|Ingelyf|Pty[ \t]Ltd\.?|\(Pty\)|\(RF\)[ \t]NPC|CC|NPC|Inc\.?|Incorporated|Ltd\.?|Limited|GmbH|AG|SA|Sàrl|LLC)$/i, '');
     if (short === value.trim() || short.split(/\s+/).length < 2) return;
     const key = `ORG:${normalize('ORG', short)}`;
     if (this.data.byKey[key]) return;

@@ -68,6 +68,9 @@ function withinCell(e: Entity): Entity | null {
   return { ...e, start, end: start + text.length, text };
 }
 
+/** 13 plain digits shaped like a South African ID number (birth date, citizenship, Luhn). */
+const isZaId = (m: string) => /^\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{4}[01][89]\d$/.test(m) && luhn(m);
+
 export function luhn(num: string): boolean {
   const d = digits(num);
   if (d.length < 13 || d.length > 19) return false;
@@ -142,7 +145,10 @@ const RULES: Rule[] = ([
   { type: 'NATIONAL_ID', id: 'us-ssn', definition: 'US Social Security number', examples: ['123-45-6789'], re: /\b\d{3}-\d{2}-\d{4}\b/g }, // US SSN
   // South African company / close corporation registration number: 2016/495765/07
   { type: 'ID_NUMBER', id: 'za-company-reg', definition: 'South African company / close corporation registration number YYYY/NNNNNN/NN', examples: ['2016/495765/07', '1994/065980/07'], re: /\b(?:18|19|20)\d{2}\/\d{6}\/\d{2}\b/g },
-  { type: 'CREDIT_CARD', id: 'card-luhn', definition: 'Card number, 13–19 digits with a valid Luhn check', examples: ['4532 0151 1283 0366'], conditions: 'Luhn check must be valid', re: /\b(?:\d[ -]?){12,18}\d\b/g, validate: luhn },
+  // South African ID: YYMMDD, 4 digits, citizenship 0/1, 8 or 9, Luhn check. Taken before the card rule, which the
+  // same 13 digits would also pass.
+  { type: 'NATIONAL_ID', id: 'za-id', definition: 'South African ID number: birth date YYMMDD, 4 digits, citizenship 0/1, 8/9, Luhn check', examples: ['8001015009087'], conditions: 'Valid date and Luhn check', re: /\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{4}[01][89]\d\b/g, validate: luhn },
+  { type: 'CREDIT_CARD', id: 'card-luhn', definition: 'Card number, 13–19 digits with a valid Luhn check', examples: ['4532 0151 1283 0366'], conditions: 'Luhn check must be valid; not a South African ID number', re: /\b(?:\d[ -]?){12,18}\d\b/g, validate: (m) => luhn(m) && !isZaId(m) },
   // Card-shaped groups count without the Luhn check: 4532 1187 6548 3951 · 3756 123456 78901 · 3494-4142-6960-097
   { type: 'CREDIT_CARD', id: 'card-groups', definition: 'Card-shaped digit groups 4-4-4-3/4, counted without the Luhn check', examples: ['4532 1187 6548 3951', '3494-4142-6960-097'], re: /(?<![\d.,-])[2-6]\d{3}([ -])\d{4}\1\d{4}\1\d{3,4}(?![\d-]|[.,]\d)/g },
   { type: 'CREDIT_CARD', id: 'card-amex', definition: 'American Express-shaped groups 4-6-5', examples: ['3756 123456 78901'], re: /(?<![\d.,-])3\d{3}([ -])\d{6}\1\d{5}(?![\d-]|[.,]\d)/g },

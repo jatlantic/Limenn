@@ -14,6 +14,10 @@
 - Keep status text short: one line for what limenn did, one for what the AI is doing. No extra details links.
 - Don't add a control whose purpose isn't obvious. If a feature can work without a button (e.g. a file the AI made is restored automatically when attached or dropped), drop the button.
 
+## Detection
+
+- A detection miss is fixed by cause and class, not by one more specific rule; add the example to `training/misses.jsonl`.
+
 ## Design system
 
 - Brand values live only in `design/tokens.json`; run `npm run tokens` after changing it (add `-- --astryx` to update the Astryx theme). Never hard-code a brand colour or font elsewhere.
